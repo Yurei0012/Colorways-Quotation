@@ -4,7 +4,7 @@
 
   const app = window.Colorways;
   if (!app) return; // app.js bailed out because nobody is signed in
-  const { $, $$, store, ACCESS, flash } = app;
+  const { $, $$, store, flash, accessMenu } = app;
 
   const form = $("#register-form");
   const email = $("#email");
@@ -14,10 +14,15 @@
   const submit = $("#register");
   const message = $("#form-message");
 
-  // Workspace access options come from the shared list so they match the Employees table.
-  $("#access").innerHTML = ACCESS.map(({ key, label }) =>
-    `<label><input type="checkbox" data-access="${key}"> ${label}</label>`
-  ).join("");
+  // Workspace access is the same "Edit Access" dropdown the Employees table uses. Nothing is
+  // ticked to start with, so an account stays restricted (it can't sign in) until the admin ticks
+  // at least one workspace.
+  const accessHost = $("#access");
+  accessHost.innerHTML = accessMenu.html({}, {
+    id: "access-menu",
+    hint: "No access selected. This account will be restricted and can't sign in.",
+  });
+  accessMenu.bind(accessHost);
 
   /* ---------- Show / hide password ---------- */
 
@@ -78,8 +83,8 @@
       return;
     }
 
-    const access = {};
-    $$("[data-access]", form).forEach((box) => { access[box.dataset.access] = box.checked; });
+    const access = accessMenu.read($("[data-access-menu]", accessHost));
+    const restricted = !Object.values(access).some(Boolean);
 
     store.employees.push({
       id: store.newId("e"),
@@ -96,7 +101,9 @@
     });
 
     submit.disabled = true; // guard against a double submit while we navigate
-    flash(`${nameValue} was added.`);
+    flash(restricted
+      ? `${nameValue} was added, but no access was selected, so the account is restricted.`
+      : `${nameValue} was added.`);
     window.location.href = "employees.html";
   });
 

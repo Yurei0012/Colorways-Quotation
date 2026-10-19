@@ -4,7 +4,7 @@
 
   const app = window.Colorways;
   if (!app) return; // app.js bailed out because nobody is signed in
-  const { $, $$, icon, escapeHtml, toast, store, ACCESS } = app;
+  const { $, $$, icon, escapeHtml, toast, store, ACCESS, accessMenu } = app;
 
   const MASK = "••••••••••••••";
 
@@ -29,10 +29,6 @@
     const dirty = drafts.has(emp.id);
     const access = drafts.get(emp.id) || emp.access;
 
-    const boxes = ACCESS.map(({ key, label }) =>
-      `<label><input type="checkbox" data-access="${key}"${access[key] ? " checked" : ""}> ${label}</label>`
-    ).join("");
-
     return `
       <tr data-id="${escapeHtml(emp.id)}">
         <td class="cell-name">${name}</td>
@@ -43,7 +39,7 @@
             <button class="icon-btn" type="button" data-action="toggle-password" aria-pressed="${shown}" aria-label="${shown ? "Hide" : "Show"} password for ${name}">${icon(shown ? "eyeOff" : "eye", 15)}</button>
           </span>
         </td>
-        <td><div class="access" role="group" aria-label="Workspace edit access for ${name}">${boxes}</div></td>
+        <td>${accessMenu.html(access, { id: `access-${emp.id}`, owner: emp.name })}</td>
         <td>
           <div class="row-actions">
             <button class="text-btn text-btn--save" type="button" data-action="save"${dirty ? "" : " disabled"}>${icon("check", 12)} Save</button>
@@ -135,7 +131,9 @@
           detail: `Updated workspace edit access for ${emp.name}.`,
         });
         renderRow(emp.id);
-        toast(`Access updated for ${emp.name}.`);
+        toast(ACCESS.some(({ key }) => emp.access[key])
+          ? `Access updated for ${emp.name}.`
+          : `Access updated for ${emp.name}. This account is now restricted and can't sign in.`);
         break;
       }
 
@@ -180,5 +178,6 @@
 
   // Adding employees happens on register.html (the Add Employee button links there).
 
+  accessMenu.bind(tbody);
   render();
 })();

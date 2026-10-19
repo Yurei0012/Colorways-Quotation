@@ -17,6 +17,12 @@
       await wait(500);
       const identity = window.ColorwaysAuth.authenticate(account, password);
       if (!identity) throw new Error("Incorrect account or password.");
+      if (identity.restricted) {
+        // Right email and password, but an admin has left every access box unticked.
+        const restricted = new Error(window.ColorwaysAuth.RESTRICTED_MESSAGE);
+        restricted.restricted = true;
+        throw restricted;
+      }
       if (!window.ColorwaysAuth.start(identity)) {
         throw new Error("Your browser is blocking session storage, so sign-in can't continue.");
       }
@@ -93,6 +99,42 @@
     });
   });
 
+  /* ---------- Pop-up alert (restricted account) ---------- */
+
+  const LOCK_ICON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+
+  /** Shows the "account restricted" pop-up. `onClose` runs once it has been dismissed. */
+  function showRestrictedPopup(onClose) {
+    const text = window.ColorwaysAuth.RESTRICTED_MESSAGE;
+    const dialog = document.createElement("dialog");
+    if (typeof dialog.showModal !== "function") {
+      window.alert(text); // very old browser: a plain alert still blocks and informs
+      if (onClose) onClose();
+      return;
+    }
+
+    dialog.className = "alert-dialog";
+    dialog.setAttribute("role", "alertdialog");
+    dialog.setAttribute("aria-labelledby", "restricted-title");
+    dialog.setAttribute("aria-describedby", "restricted-text");
+    dialog.innerHTML = `
+      <div class="alert-dialog__icon">${LOCK_ICON}</div>
+      <h2 id="restricted-title">Account restricted</h2>
+      <p id="restricted-text"></p>
+      <button class="btn" type="button"><span class="btn__label">OK</span></button>`;
+    $("#restricted-text", dialog).textContent = text;
+
+    $(".btn", dialog).addEventListener("click", () => dialog.close());
+    dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
+    dialog.addEventListener("close", () => {
+      dialog.remove();
+      if (onClose) onClose();
+    });
+
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+
   /* ---------- Show / hide password ---------- */
 
   $$("[data-toggle-password]").forEach((button) => {
@@ -148,15 +190,25 @@
         const identity = await api.signIn({ account: account.value.trim(), password: password.value });
         showMessage(message, "Signed in. Redirecting…", "success");
         redirecting = true;
-        window.location.href = window.ColorwaysAuth.homeFor(identity.role);
+        window.location.href = window.ColorwaysAuth.homeFor(window.ColorwaysAuth.session());
       } catch (error) {
         showMessage(message, error.message || "Unable to sign in. Please try again.", "error");
-        password.focus();
-        password.select();
+        if (error.restricted) {
+          showRestrictedPopup(() => account.focus());
+        } else {
+          password.focus();
+          password.select();
+        }
       } finally {
         if (!redirecting) setBusy(submit, false);
       }
     });
+
+    // Sent back here because an admin removed this employee's last access while they were signed in.
+    if (window.ColorwaysAuth.takeNotice() === "restricted") {
+      showMessage(message, window.ColorwaysAuth.RESTRICTED_MESSAGE, "error");
+      showRestrictedPopup(() => account.focus());
+    }
   }
 
   /* ---------- Forgot-password page ---------- */

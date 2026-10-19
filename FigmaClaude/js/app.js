@@ -46,6 +46,7 @@
     pageFooter: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M5 15h14"/><path d="M9 18h6"/>',
     moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/>',
     arrowRight: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+    chevronDown: '<path d="m6 9 6 6 6-6"/>',
   };
 
   function icon(name, size = 16) {
@@ -76,12 +77,17 @@
 
   /* ---------- Data store (localStorage, seeded with sample data) ---------- */
 
-  // The workspaces the administrator can switch on or off for each employee.
-  // (Quotation, Saved Quotations and Settings are open to everyone, so they aren't listed.)
-  const ACCESS = [
-    { key: "clients", label: "Clients" },
-    { key: "inventory", label: "Inventory" },
-  ];
+  // The workspaces the administrator can switch on or off for each employee, in the order the
+  // Edit Access dropdown lists them. The keys come from auth.js (which enforces them); an
+  // employee with none switched on is restricted and can't sign in.
+  const ACCESS_LABELS = {
+    quotation: "Quotation",
+    inventory: "Inventory",
+    saved: "Saved Quotations",
+    clients: "Clients",
+    settings: "Settings",
+  };
+  const ACCESS = window.ColorwaysAuth.accessKeys.map((key) => ({ key, label: ACCESS_LABELS[key] || key }));
 
   const KEYS = { employees: "colorways.employees", logs: "colorways.logs" };
 
@@ -89,11 +95,11 @@
 
   // Sample data — replace with real records from your backend.
   const seedEmployees = () => [
-    { id: "e1", name: "Sir Brame", email: "Sirbrame@gmail.com", password: "sample-pass-1", access: access("clients", "inventory") },
-    { id: "e2", name: "Maria Santos", email: "maria.santos@example.com", password: "sample-pass-2", access: access("clients") },
-    { id: "e3", name: "Juan Dela Cruz", email: "juan.delacruz@example.com", password: "sample-pass-3", access: access("inventory") },
-    { id: "e4", name: "Ana Reyes", email: "ana.reyes@example.com", password: "sample-pass-4", access: access("clients", "inventory") },
-    { id: "e5", name: "Paolo Lim", email: "paolo.lim@example.com", password: "sample-pass-5", access: access() },
+    { id: "e1", name: "Sir Brame", email: "Sirbrame@gmail.com", password: "sample-pass-1", access: access("quotation", "saved", "settings", "clients", "inventory") },
+    { id: "e2", name: "Maria Santos", email: "maria.santos@example.com", password: "sample-pass-2", access: access("quotation", "saved", "settings", "clients") },
+    { id: "e3", name: "Juan Dela Cruz", email: "juan.delacruz@example.com", password: "sample-pass-3", access: access("quotation", "saved", "settings", "inventory") },
+    { id: "e4", name: "Ana Reyes", email: "ana.reyes@example.com", password: "sample-pass-4", access: access("quotation", "saved", "settings", "clients", "inventory") },
+    { id: "e5", name: "Paolo Lim", email: "paolo.lim@example.com", password: "sample-pass-5", access: access("quotation", "saved", "settings") },
   ];
 
   const seedLogs = () => [
@@ -122,12 +128,11 @@
   const employees = load(KEYS.employees, seedEmployees);
   const logs = load(KEYS.logs, seedLogs);
 
-  // Employees saved earlier carry flags for Quotation, Saved Quotation and Settings. Those
-  // can't be assigned any more, so trim every record to the current list. The Clients and
-  // Inventory choices are kept exactly as they were.
+  // Give every saved employee a full set of access flags. Records from before Quotation, Saved
+  // Quotations and Settings could be switched off keep them on (they had them); anything the admin
+  // already ticked or unticked is kept exactly as it was.
   employees.forEach((employee) => {
-    const saved = (employee && employee.access) || {};
-    employee.access = Object.fromEntries(ACCESS.map(({ key }) => [key, Boolean(saved[key])]));
+    employee.access = window.ColorwaysAuth.normaliseAccess(employee && employee.access);
   });
 
   persist(KEYS.employees, employees);
@@ -157,23 +162,20 @@
 
   const isAdmin = session.role === "admin";
 
-  // Every workspace in the sidebar. `always: true` means everyone signed in gets it; the
-  // others (Clients, Inventory) are the ones the administrator switches on per employee,
-  // and their keys match the checkboxes on the Register and Employees pages.
-  // Every workspace has its own page. A page's data-page attribute must equal its `key` here,
-  // which is how the sidebar knows which item to highlight.
+  // Every workspace in the sidebar. Each key is one of the Edit Access ticks, and each has its own
+  // page (auth.js knows which). A page's data-page attribute must equal its `key` here, which is
+  // how the sidebar knows which item to highlight.
   const WORKSPACES = [
-    { key: "quotation", label: "Quotation", icon: "grid", href: "quotation.html", always: true },
-    { key: "inventory", label: "Inventory", icon: "box", href: "inventory.html" },
-    { key: "clients", label: "Clients", icon: "clients", href: "clients.html" },
-    { key: "saved", label: "Saved Quotations", icon: "cloud", href: "savedquotations.html", always: true },
-    { key: "settings", label: "Settings", icon: "sliders", href: "settings.html", always: true },
-  ];
+    { key: "quotation", label: "Quotation", icon: "grid" },
+    { key: "inventory", label: "Inventory", icon: "box" },
+    { key: "clients", label: "Clients", icon: "clients" },
+    { key: "saved", label: "Saved Quotations", icon: "cloud" },
+    { key: "settings", label: "Settings", icon: "sliders" },
+  ].map((workspace) => ({ ...workspace, href: window.ColorwaysAuth.pageFor(workspace.key) }));
 
-  // The administrator sees everything; an employee sees the open workspaces plus whichever
-  // of Clients / Inventory the admin ticked for them, and never the Employees section
-  // (that page is admin-only).
-  const canOpen = (workspace) => isAdmin || workspace.always || Boolean(session.access[workspace.key]);
+  // The administrator sees everything; an employee sees only the workspaces the admin ticked
+  // for them, and never the Employees section (that page is admin-only).
+  const canOpen = (workspace) => isAdmin || Boolean(session.access[workspace.key]);
 
   const NAV = [
     ...(isAdmin ? [{ label: "Employees", icon: "users", href: "employees.html", pages: ["employees", "log"] }] : []),
@@ -196,7 +198,7 @@
     }).join("");
 
     host.innerHTML = `
-      <a class="logo sidebar__logo" href="${window.ColorwaysAuth.homeFor(session.role)}" aria-label="Colorways">
+      <a class="logo sidebar__logo" href="${window.ColorwaysAuth.homeFor(session)}" aria-label="Colorways">
         <img class="logo__img" src="../Images/colorwaysLogo.jpg" alt="Colorways">
       </a>
       <nav class="sidebar__nav" aria-label="Workspace">${items}</nav>
@@ -276,5 +278,116 @@
     }
   }
 
-  window.Colorways = Object.freeze({ $, $$, icon, hydrateIcons, escapeHtml, toast, flash, fieldError, store, ACCESS, WORKSPACES, canOpen, isAdmin });
+  /* ---------- "Edit Access" dropdown (Register + Employees) ---------- */
+
+  // A button that opens a checklist of every workspace. Build the markup with accessMenu.html(),
+  // put it on the page, and call accessMenu.bind() once on an element that contains it (rows can be
+  // re-rendered afterwards). Read the ticks back with accessMenu.read(menuElement).
+  //
+  // The checklist is position: fixed so the Employees table (which scrolls sideways) can't clip it.
+  // The checkboxes keep data-access="<key>", so a page can listen for "change" on them as usual.
+  const accessMenu = (() => {
+    let open = null; // the menu whose checklist is showing
+
+    const read = (menu) => {
+      const ticks = {};
+      $$("input[data-access]", menu).forEach((box) => { ticks[box.dataset.access] = box.checked; });
+      return ticks;
+    };
+
+    // Marks the menu while nothing is ticked (CSS shows the "Restricted" tag / hint).
+    const sync = (menu) => menu.toggleAttribute("data-empty", !Object.values(read(menu)).some(Boolean));
+
+    /**
+     * Markup for one menu. `access` is { key: boolean }. `id` must be unique on the page.
+     * `owner` names the employee for screen readers; `hint` (optional) is a sentence shown under
+     * the button while nothing is ticked — without it a small "Restricted" tag is shown instead.
+     */
+    function html(access, { id, owner = "", hint = "" } = {}) {
+      const rows = ACCESS.map(({ key, label }) =>
+        `<label class="access-menu__row"><span>${label}</span><input type="checkbox" data-access="${key}"${access && access[key] ? " checked" : ""}></label>`
+      ).join("");
+      const empty = !ACCESS.some(({ key }) => access && access[key]);
+      const buttonName = owner ? ` aria-label="Edit access for ${escapeHtml(owner)}"` : "";
+      const groupName = owner ? `Workspace edit access for ${owner}` : "Workspace access";
+      return `
+        <div class="access-menu" data-access-menu${empty ? " data-empty" : ""}>
+          <button class="access-menu__btn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="${escapeHtml(id)}"${buttonName}>
+            <span>Edit Access</span>${icon("chevronDown", 14)}
+          </button>
+          ${hint ? `<p class="access-menu__hint">${escapeHtml(hint)}</p>` : '<span class="access-menu__flag">Restricted</span>'}
+          <div class="access-menu__panel" id="${escapeHtml(id)}" role="group" aria-label="${escapeHtml(groupName)}" hidden>${rows}</div>
+        </div>`;
+    }
+
+    function place(menu) {
+      const button = $(".access-menu__btn", menu);
+      const panel = $(".access-menu__panel", menu);
+      const rect = button.getBoundingClientRect();
+      const gap = 4;
+      const room = panel.offsetHeight + gap + 8;
+      // Open downwards unless that would run off the screen and there is more room above.
+      const up = window.innerHeight - rect.bottom < room && rect.top > window.innerHeight - rect.bottom;
+      const top = up ? rect.top - panel.offsetHeight - gap : rect.bottom + gap;
+      const left = Math.max(8, Math.min(rect.left, window.innerWidth - panel.offsetWidth - 8));
+      panel.style.top = `${Math.round(top)}px`;
+      panel.style.left = `${Math.round(left)}px`;
+    }
+
+    function setOpen(menu, on) {
+      $(".access-menu__btn", menu).setAttribute("aria-expanded", String(on));
+      $(".access-menu__panel", menu).hidden = !on;
+      menu.classList.toggle("is-open", on);
+      if (on) {
+        open = menu;
+        place(menu);
+      } else if (open === menu) {
+        open = null;
+      }
+    }
+
+    const closeOpen = () => { if (open) setOpen(open, false); };
+
+    // Page-wide: click elsewhere closes it; scrolling or resizing keeps it attached to its button.
+    document.addEventListener("click", (event) => {
+      if (open && !open.contains(event.target)) closeOpen();
+    });
+    const follow = () => { if (open) place(open); };
+    window.addEventListener("resize", follow);
+    window.addEventListener("scroll", follow, true);
+
+    /** Wires every menu inside `root`, now and after later re-renders. Call once per root. */
+    function bind(root) {
+      root.addEventListener("click", (event) => {
+        const button = event.target.closest(".access-menu__btn");
+        if (!button || !root.contains(button)) return;
+        const menu = button.closest("[data-access-menu]");
+        const wasOpen = menu === open;
+        closeOpen();
+        if (!wasOpen) setOpen(menu, true);
+      });
+
+      root.addEventListener("change", (event) => {
+        const menu = event.target.closest("[data-access-menu]");
+        if (menu && event.target.matches("input[data-access]")) sync(menu);
+      });
+
+      root.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape" || !open || !root.contains(open)) return;
+        const button = $(".access-menu__btn", open);
+        closeOpen();
+        button.focus();
+      });
+
+      // Tabbing out of an open menu closes it.
+      root.addEventListener("focusout", (event) => {
+        const menu = event.target.closest && event.target.closest("[data-access-menu]");
+        if (menu && menu === open && event.relatedTarget && !menu.contains(event.relatedTarget)) closeOpen();
+      });
+    }
+
+    return { html, bind, read, sync };
+  })();
+
+  window.Colorways = Object.freeze({ $, $$, icon, hydrateIcons, escapeHtml, toast, flash, fieldError, store, ACCESS, WORKSPACES, canOpen, isAdmin, accessMenu });
 })();
