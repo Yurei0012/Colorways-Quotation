@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en" data-protected data-access="quotation">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Quotation · Colorways Quotation System</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../css/styles.css">
+  <link rel="stylesheet" href="../css/app.css">
+  <script src="../js/theme.js"></script>
+  <script src="../js/auth.js"></script>
+  <script src="../js/app.js" defer></script>
+  <script src="../js/quotation.js" defer></script>
+</head>
+<body class="app" data-page="quotation">
+
+  <aside class="sidebar" id="sidebar" aria-label="Main navigation"></aside>
+
+  <div class="shell">
+    <header class="topbar">
+      <p class="crumbs">Workspace <span>/</span> <strong>Quotation</strong></p>
+      <div class="user">
+        <span class="avatar" data-user-initial aria-hidden="true"></span>
+        <span data-user-email></span>
+        <span class="badge"><i data-icon="shield" data-size="11"></i> <span data-user-badge data-employee-label="Authorized">Admin Access</span></span>
+      </div>
+    </header>
+
+    <main class="content">
+      <div class="qt-head">
+        <span class="qt-head__icon" data-icon="box" data-size="26" aria-hidden="true"></span>
+        <div>
+          <h1>Quotation <span class="badge"><i data-icon="shield" data-size="11"></i> Admin Only</span></h1>
+          <p>Create and manage your quotation items.</p>
+        </div>
+      </div>
+
+      <div class="qt">
+        <section aria-label="Items">
+          <div class="qt-bar">
+            <div class="search"><i data-icon="search" data-size="16"></i><input id="search" type="text" placeholder="Search" aria-label="Search items" autocomplete="off"></div>
+            <button class="button button--ghost" id="clear-filters" type="button">Clear</button>
+            <button class="button button--yellow" id="add-item" type="button"><i data-icon="plus" data-size="14"></i> Add Item</button>
+            <button class="button" id="delete-items" type="button"><i data-icon="trash" data-size="14"></i> Delete Item</button>
+            <button class="button button--blue" id="reset-tx" type="button"><i data-icon="refresh" data-size="14"></i> Reset TX</button>
+          </div>
+          <div class="qt-bar">
+            <select class="input" id="f-uom" aria-label="Filter by unit"></select>
+            <select class="input" id="f-brand" aria-label="Filter by brand"></select>
+          </div>
+
+          <div class="qt-items" id="items"></div>
+
+          <div class="qt-foot">
+            <span id="info" aria-live="polite"></span>
+            <span class="qt-per">Rows per page <select class="input" id="per" aria-label="Rows per page"><option>10</option><option>20</option><option>50</option></select></span>
+            <span class="qt-pager" id="pager"></span>
+          </div>
+        </section>
+
+        <aside class="qt-side">
+          <section class="qt-card" aria-labelledby="tx-title">
+            <h2 id="tx-title"><label class="check"><input type="checkbox" id="wholesale"> Wholesale</label></h2>
+            <div class="qt-due"><strong>TOTAL DUE :</strong><output id="due" aria-live="polite">₱0.00</output></div>
+            <div class="qt-cartwrap">
+              <table class="qt-cart">
+                <thead><tr><th scope="col"><span style="position:absolute;left:-9999px">Select</span></th><th scope="col">Qty</th><th scope="col">UOM</th><th scope="col">Description</th><th scope="col" class="r">Price</th><th scope="col" class="r">Amount</th></tr></thead>
+                <tbody id="cart-rows"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="qt-card" aria-labelledby="act-title">
+            <h2 id="act-title"><i data-icon="userCircle" data-size="18"></i> Actions:</h2>
+            <div class="qt-who">
+              <span>Selected Client: <strong id="client-label">None</strong></span>
+              <select class="input" id="client-select" aria-label="Choose a client"></select>
+            </div>
+            <div class="qt-stack">
+              <button class="button button--blue button--wide" id="preview" type="button"><i data-icon="eye" data-size="16"></i> Preview Quotation</button>
+              <button class="button button--green button--wide" id="save-print" type="button"><i data-icon="printer" data-size="16"></i> Save Quotation &amp; Print</button>
+              <div class="qt-pair">
+                <button class="button button--line button--wide" id="change-client" type="button"><i data-icon="userCircle" data-size="16"></i> Change Client Info</button>
+                <button class="button button--line button--wide" id="open-preset" type="button"><i data-icon="sliders" data-size="16"></i> Preset</button>
+              </div>
+              <button class="button button--line button--wide" id="new-client" type="button"><i data-icon="plus" data-size="16"></i> New Client</button>
+            </div>
+          </section>
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <div class="sheet" id="sheet" aria-hidden="true"></div>
+
+  <!-- Authorization (shown when Edit is clicked on an item) -->
+  <dialog class="modal modal--auth" id="auth-dialog" aria-labelledby="auth-title">
+    <form id="auth-form" novalidate>
+      <button class="auth__x" type="button" data-close aria-label="Close"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      <div class="auth__lock"><svg viewBox="0 0 24 24" width="48" height="48" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M12 2a5 5 0 0 0-5 5v3h2V7a3 3 0 0 1 6 0v3h2V7a5 5 0 0 0-5-5Z"/><path d="M6 10h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2Zm6 3.3a1.7 1.7 0 0 0-.9 3.15V19h1.8v-2.55A1.7 1.7 0 0 0 12 13.3Z"/></svg></div>
+      <h2 id="auth-title">Requires Authorization to edit items</h2>
+      <div class="auth__bar"></div>
+      <div class="field"><label for="auth-code">Enter Admin Code:</label><input class="input" id="auth-code" type="password" autocomplete="off"><p class="field__error" hidden></p></div>
+      <div class="auth__row"><button class="auth__link" type="button" id="auth-request">Request Authorization</button><button class="button button--line" type="submit" style="min-width:130px;justify-content:center;height:44px">Submit</button></div>
+    </form>
+  </dialog>
+
+  <!-- Edit item (after authorization) -->
+  <dialog class="modal modal--wide" id="item-dialog" aria-labelledby="item-title">
+    <form id="item-form" novalidate>
+      <div class="modal__body">
+        <h2 id="item-title">Edit item</h2>
+        <div class="fgrid">
+          <div class="field field--wide"><label for="i-name">Name</label><input class="input" id="i-name" autocomplete="off"><p class="field__error" hidden></p></div>
+          <div class="field field--wide"><label for="i-desc">Description</label><input class="input" id="i-desc" autocomplete="off"><p class="field__error" hidden></p></div>
+          <div class="field"><label for="i-uom">Unit (UOM)</label><input class="input" id="i-uom" list="uom-list" autocomplete="off"><p class="field__error" hidden></p></div>
+          <div class="field"><label for="i-brand">Brand</label><input class="input" id="i-brand" list="brand-list" autocomplete="off"><p class="field__error" hidden></p></div>
+          <div class="field"><label for="i-price">Price (₱)</label><input class="input" id="i-price" type="number" min="0" step="0.01"><p class="field__error" hidden></p></div>
+          <div class="field"><label for="i-wholesale">Wholesale price (₱)</label><input class="input" id="i-wholesale" type="number" min="0" step="0.01" placeholder="Optional"><p class="field__error" hidden></p></div>
+        </div>
+        <div class="pimg"><span class="pcard__img" id="i-preview"></span><label class="button button--ghost" for="i-image">Choose photo</label><input id="i-image" type="file" accept="image/*" hidden></div>
+        <datalist id="uom-list"></datalist><datalist id="brand-list"></datalist>
+      </div>
+      <div class="modal__foot"><button class="button button--ghost" type="button" data-close>Cancel</button><button class="button" type="submit">Save item</button></div>
+    </form>
+  </dialog>
+
+  <!-- Client info form (new / change) -->
+  <dialog class="modal modal--client" id="client-dialog" aria-labelledby="client-title">
+    <form id="client-form" novalidate>
+      <div class="modal__body">
+        <div class="dlg-head"><div><h2 id="client-title">Client Info Form</h2><div class="rainbow"></div></div><span class="logo"><img class="logo__img" src="../Images/colorwaysLogo.jpg" alt="Colorways"></span></div>
+        <div class="fcols">
+          <div>
+            <div class="field"><label for="c-company">Company Name</label><input class="input" id="c-company" autocomplete="off"><p class="field__error" hidden></p></div>
+            <div class="field"><label for="c-tin">TIN Number</label><input class="input" id="c-tin" autocomplete="off"><p class="field__error" hidden></p></div>
+            <div class="field"><label for="c-address">Address</label><input class="input" id="c-address" autocomplete="off"><p class="field__error" hidden></p></div>
+            <div class="field"><label for="c-mobile">Mobile No.</label><input class="input" id="c-mobile" inputmode="tel" autocomplete="off"><p class="field__error" hidden></p></div>
+            <div class="field"><label for="c-landline">Landline No.</label><input class="input" id="c-landline" inputmode="tel" autocomplete="off"><p class="field__error" hidden></p></div>
+          </div>
+          <div>
+            <div class="field"><label for="c-name">Contact Person</label><input class="input" id="c-name" autocomplete="off"><p class="field__error" hidden></p></div>
+            <div class="field"><label for="c-designation">Designation</label><input class="input" id="c-designation" autocomplete="off"><p class="field__error" hidden></p></div>
+            <div class="field"><label for="c-industry">Company Industry</label><input class="input" id="c-industry" autocomplete="off"><p class="field__error" hidden></p></div>
+            <div class="field"><label for="c-terms">Payment Terms</label><input class="input" id="c-terms" autocomplete="off"><p class="field__error" hidden></p></div>
+            <div class="field"><label for="c-count">Quotation Count</label><input class="input" id="c-count" type="number" min="0" step="1" value="0"><p class="field__error" hidden></p></div>
+          </div>
+        </div>
+      </div>
+      <div class="modal__foot">
+        <button class="button" type="button" data-close><i data-icon="undo" data-size="14"></i> Cancel</button>
+        <button class="button button--yellow" type="button" id="client-reset"><i data-icon="refresh" data-size="14"></i> Reset</button>
+        <button class="button button--green" type="submit" id="client-submit"><i data-icon="check" data-size="14"></i> <span>Add</span></button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Presets -->
+  <dialog class="modal modal--presets" id="presets-dialog" aria-labelledby="presets-title">
+    <div class="modal__body">
+      <div class="dlg-head"><div><h2 id="presets-title" style="font-size:26px">Presets</h2><div class="rainbow"></div></div><span class="logo"><img class="logo__img" src="../Images/colorwaysLogo.jpg" alt="Colorways"></span></div>
+      <div class="pr-tools">
+        <button class="button button--line" type="button" id="pr-add"><i data-icon="plus" data-size="14"></i> Add Preset</button>
+        <button class="button button--line" type="button" id="pr-edit"><i data-icon="pencil" data-size="14"></i> Edit Preset</button>
+        <button class="button button--line" type="button" id="pr-del"><i data-icon="trash" data-size="14"></i> Delete</button>
+      </div>
+      <p class="pr-label">Added Items:</p>
+      <div class="pr-panel" id="pr-panel" aria-live="polite"></div>
+      <div class="pr-search"><div class="search"><i data-icon="search" data-size="16"></i><input id="pr-search" type="text" placeholder="Search" aria-label="Search presets" autocomplete="off"></div></div>
+      <div class="chips" id="pr-chips"></div>
+    </div>
+    <div class="modal__foot"><button class="button button--ghost" type="button" data-close>Close</button><button class="button button--green" type="button" id="pr-apply"><i data-icon="check" data-size="14"></i> Add to Quotation</button></div>
+  </dialog>
+
+  <!-- Add / edit one preset -->
+  <dialog class="modal" id="preset-dialog" aria-labelledby="preset-title">
+    <form id="preset-form" novalidate>
+      <div class="modal__body">
+        <h2 id="preset-title">Add preset</h2>
+        <div class="field"><label for="pf-item">Item</label><select class="input" id="pf-item"></select><p class="field__error" hidden></p></div>
+        <div class="field"><label for="pf-qty">Quantity</label><input class="input" id="pf-qty" type="number" min="1" step="1" value="1"><p class="field__error" hidden></p></div>
+      </div>
+      <div class="modal__foot"><button class="button button--ghost" type="button" data-close>Cancel</button><button class="button" type="submit">Save preset</button></div>
+    </form>
+  </dialog>
+
+  <!-- Preview -->
+  <dialog class="modal" id="preview-dialog" style="width:min(820px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto" aria-labelledby="preview-title">
+    <div class="modal__body"><h2 id="preview-title" style="margin-bottom:14px">Preview Quotation</h2><div class="sheet sheet--show" id="preview-body"></div></div>
+    <div class="modal__foot">
+      <button class="button" type="button" id="pv-delete"><i data-icon="trash" data-size="14"></i> Delete</button>
+      <button class="button button--yellow" type="button" id="pv-edit"><i data-icon="pencil" data-size="14"></i> Edit Quotation</button>
+      <button class="button button--green" type="button" id="pv-save"><i data-icon="printer" data-size="14"></i> Save &amp; Print</button>
+    </div>
+  </dialog>
+
+  <!-- Confirm -->
+  <dialog class="modal" id="confirm-dialog" aria-labelledby="confirm-title">
+    <div class="modal__body"><h2 id="confirm-title"></h2><p class="modal__lead" id="confirm-text"></p></div>
+    <div class="modal__foot"><button class="button button--ghost" type="button" data-close>Cancel</button><button class="button" type="button" id="confirm-yes">Delete</button></div>
+  </dialog>
+
+</body>
+</html>
