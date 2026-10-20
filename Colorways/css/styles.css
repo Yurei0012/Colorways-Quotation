@@ -133,7 +133,7 @@ button, input { font: inherit; color: inherit; }
 }
 .step__icon--red { background: #e0505a; }
 .step__icon--blue { background: #4db4ee; }
-.step__icon--yellow { background: #f9c54d; }
+.step__icon--yellow { background: #f7c948; }
 
 .step h2 { font-size: 26px; font-weight: 700; letter-spacing: -0.01em; }
 .step p { max-width: 38ch; margin-top: 8px; font-size: 12.5px; color: #555b63; }

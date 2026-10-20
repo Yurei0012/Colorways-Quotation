@@ -27,7 +27,6 @@
     clients: '<rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="10" r="2.5"/><path d="M7.5 17c.8-2 2.6-3 4.5-3s3.7 1 4.5 3"/>',
     cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/><path d="m9.5 13.5 2 2 4-4"/>',
     sliders: '<circle cx="8" cy="7" r="2.5"/><path d="M12 7h8M4 7h1.5"/><circle cx="16" cy="17" r="2.5"/><path d="M4 17h9.5M18.5 17H20"/>',
-    help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7"/><path d="M12 17h.01"/>',
     back: '<path d="M19 12H5M12 19l-7-7 7-7"/>',
     eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
     eyeOff: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><line x1="4" y1="20" x2="20" y2="4"/>',
@@ -203,7 +202,6 @@
       </a>
       <nav class="sidebar__nav" aria-label="Workspace">${items}</nav>
       <div class="sidebar__foot">
-        <button class="nav-item" type="button" data-soon="Help &amp; resources" title="Help &amp; resources">${icon("help", 20)}<span>Help &amp; resources</span></button>
         <hr class="sidebar__rule">
         <button class="nav-item" type="button" data-logout title="Back to login">${icon("back", 20)}<span>Back to login</span></button>
         <div class="sidebar__bar rainbow" aria-hidden="true"></div>
