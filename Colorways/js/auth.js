@@ -50,7 +50,6 @@
   // To start over, clear the site's data.
   const SEED_ADMINS = [
     { id: "admin", name: "", email: "imabnome@gmail.com", password: "12345" },
-    { id: "admin", name: "", email: "1", password: "1" },
     // { id: "admin2", name: "Second Admin", email: "second.admin@example.com", password: "change-this-password" },
   ];
 
