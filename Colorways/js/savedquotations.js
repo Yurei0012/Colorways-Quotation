@@ -6,6 +6,10 @@
   if (!app) return;
 
   const { $, escapeHtml, toast, store } = app;
+  const canEditQuotations = () => {
+    const session = window.ColorwaysAuth && window.ColorwaysAuth.session();
+    return Boolean(session && (session.role === "admin" || session.access?.quotation));
+  };
   const STORAGE_KEY = "colorways.quotations";
   const STATUSES = ["Not Ordered", "Ordered", "Sent", "Pending"];
   const CREATOR_BY_QUOTATION_NO = Object.freeze({
@@ -120,24 +124,7 @@
       }
       const parsed = JSON.parse(raw);
       if (!Array.isArray(parsed)) return makeSamples();
-      const seeded = makeSamples();
       let records = parsed;
-      let dataRepaired = false;
-      const targetExists = parsed.some((record) => storedQuotationNumber(record) === "2394001994");
-      if (!targetExists) {
-        const replacement = { ...seeded[0] };
-        const nullSlot = parsed.findIndex((record) => record === null);
-        const usedIds = new Set(parsed.filter((record) => record && typeof record === "object").map((record) => String(record.id || "")));
-        if (usedIds.has(replacement.id)) {
-          let suffix = 1;
-          while (usedIds.has(`${replacement.id}-recovered-${suffix}`)) suffix += 1;
-          replacement.id = `${replacement.id}-recovered-${suffix}`;
-        }
-        records = parsed.slice();
-        if (nullSlot >= 0) records[nullSlot] = replacement;
-        else records.push(replacement);
-        dataRepaired = true;
-      }
 
       let sampleDataUpdated = false;
       records = records.map((record) => {
@@ -160,7 +147,7 @@
 
       const validRecords = records.filter((record) => record && typeof record === "object");
       const malformedRecordsRemoved = validRecords.length !== records.length;
-      if (sampleDataUpdated || malformedRecordsRemoved || dataRepaired) {
+      if (sampleDataUpdated || malformedRecordsRemoved) {
         try { localStorage.setItem(STORAGE_KEY, JSON.stringify(validRecords)); } catch (_) { /* Keep the corrected rows visible for this page load. */ }
       }
       return validRecords.map((record, index) => normaliseQuotation(record, index)).filter(Boolean);
@@ -179,11 +166,16 @@
       id: String(quotation?.id || `quotation-${index + 1}`),
       quotationNo,
       client: String(quotation?.client || quotation?.clientName || "Client"),
+      clientId: String(quotation?.clientId || ""),
       company: company || "—",
       contact: String(quotation?.contact || quotation?.designation || "Purchasing contact"),
       address: String(quotation?.address || "—"),
       savedDate: quotation?.savedDate || quotation?.createdAt || new Date().toISOString(),
+      createdAt: quotation?.createdAt || quotation?.savedDate || new Date().toISOString(),
       createdBy: String(quotation?.createdBy || quotation?.creator || "Workspace user"),
+      mobile: String(quotation?.mobile || ""),
+      designation: String(quotation?.designation || ""),
+      wholesale: Boolean(quotation?.wholesale),
       status: STATUSES.includes(quotation?.status) ? quotation.status : "Not Ordered",
       total: Number(quotation?.total ?? quotation?.totalAmount) || 0,
       date: String(quotation?.date || "14 Oct 2026"),
@@ -281,24 +273,25 @@
       const qty = Number(item.qty ?? item.quantity) || 0;
       const price = Number(item.unitPrice ?? item.price) || 0;
       const amount = Number(item.amount) || qty * price;
-      return `<tr><td>${esc(item.description || item.name || "Item")}</td><td>${qty}</td><td>${money(price)}</td><td>${money(amount)}</td></tr>`;
+      return `<tr><td>${qty}</td><td>${esc(item.uom || "—")}</td><td>${esc(item.name || item.description || "Item")}</td><td>${esc(item.description || item.brand || "—")}</td><td>${documentMoney(price)}</td><td>${documentMoney(amount)}</td></tr>`;
     }).join("");
 
     paper.innerHTML = `
-      <header class="saved-paper-brand">
-        <div><strong>COLORWAYS</strong><span>Office &amp; school supplies</span></div>
-        <div class="saved-paper-title"><strong>QUOTATION</strong><span>QT-${esc(quotation.quotationNo)}</span></div>
-      </header>
-      <div class="saved-paper-rule rainbow" aria-hidden="true"></div>
-      <div class="saved-paper-meta">
-        <div><span>PREPARED FOR</span><strong>${esc(quotation.client)}</strong><span>${esc(quotation.contact)}</span><span>${esc(quotation.address)}</span></div>
-        <div><span>Date: ${esc(quotation.date)}</span><span>Valid until: ${esc(quotation.validUntil)}</span><span>Payment: ${esc(quotation.payment)}</span></div>
-      </div>
-      <div class="saved-paper-table-scroll">
-        <table class="saved-paper-table"><thead><tr><th>Description</th><th>Qty</th><th>Unit price</th><th>Amount</th></tr></thead><tbody>${itemRows}</tbody></table>
-      </div>
-      <div class="saved-paper-total"><strong>TOTAL DUE</strong><strong>${money(quotation.total)}</strong></div>
-      <p class="saved-paper-note">Prices are valid for 14 days. Delivery is subject to stock availability.<br>Thank you for choosing Colorways.</p>`;
+      <div class="saved-document-preview">
+        <header class="saved-document-brand"><img src="../Images/colorwaysLogo.jpg" alt="Colorways logo"><strong>COLORWAYS OFFICE AND SCHOOL SUPPLIES</strong><span>0521 Arnaldo Highway, Brgy. Santiago, General Trias City, Cavite</span><span>(046) 4873741 / 09660042202</span></header>
+        <div class="saved-document-to"><strong>TO:</strong><strong>${esc(quotation.client)}</strong><span>${esc(quotation.contact)}</span><span>${esc(quotation.company)}</span><span>${esc(quotation.address)}</span></div>
+        <div class="saved-document-subject"><strong>SUBJECT: QUOTATION FOR REQUESTED ITEMS</strong><span>Date: ${esc(quotation.date)}<br>No.: QT-${esc(quotation.quotationNo)}</span></div>
+        <table class="saved-document-table"><thead><tr><th>QTY</th><th>UOM</th><th>ITEM</th><th>DESCRIPTION</th><th>UNIT PRICE</th><th>TOTAL PRICE</th></tr></thead><tbody>${itemRows}</tbody></table>
+        <p class="saved-document-nothing">**** NOTHING FOLLOWS ****</p>
+        <div class="saved-document-total"><strong>TOTAL QUOTED PRICE:</strong><strong>${documentMoney(quotation.total)}</strong></div>
+        <div class="saved-document-terms"><strong>TERMS AND CONDITIONS:</strong><p>1. Prices quoted herein are valid for thirty (30) days from the date of this quotation unless otherwise stated.</p><p>2. Delivery lead time is 1-3 days depending on order volume, and may take up to 7 days for bulk orders.</p></div>
+        <div class="saved-document-signature"><strong>RYUJI S. FLORENDO</strong><span>COLORWAYS OFFICE AND SCHOOL SUPPLIES</span></div>
+        <p class="saved-document-generated">*** THIS IS SYSTEM GENERATED QUOTATION ***</p>
+      </div>`;
+  }
+
+  function documentMoney(value) {
+    return `P${Number(value || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   }
 
   function previewPageMarkup(quotation, items, pageIndex, pageCount) {
@@ -308,21 +301,21 @@
       const quantity = Number(item.qty ?? item.quantity) || 0;
       const unitPrice = Number(item.unitPrice ?? item.price) || 0;
       const amount = Number(item.amount) || quantity * unitPrice;
-      return `<tr><td>${esc(item.description || item.name || "Item")}</td><td>${quantity}</td><td>${money(unitPrice)}</td><td>${money(amount)}</td></tr>`;
+      return `<tr><td>${quantity}</td><td>${esc(item.uom || "—")}</td><td>${esc(item.name || item.description || "Item")}</td><td>${esc(item.description || item.brand || "—")}</td><td>${documentMoney(unitPrice)}</td><td>${documentMoney(amount)}</td></tr>`;
     }).join("");
-    const emptyRow = `<tr><td class="pdf-empty-items" colspan="4">No line items are attached to this quotation.</td></tr>`;
+    const emptyRow = `<tr><td class="pdf-empty-items" colspan="6">No line items are attached to this quotation.</td></tr>`;
 
     return `<article class="pdf-document-page" data-pdf-page="${pageIndex}"${pageIndex ? " hidden" : ""}>
-      <header class="pdf-document-header">
-        <div class="pdf-company"><span class="pdf-company-monogram" aria-hidden="true">C</span><div><strong>Colorways</strong><small>Office &amp; school supplies</small></div></div>
-        <div class="pdf-document-reference"><span>QUOTATION</span><strong>QT-${esc(quotation.quotationNo)}</strong></div>
-      </header>
-      ${isFirstPage ? `<section class="pdf-document-details">
-        <div><span class="pdf-eyebrow">PREPARED FOR</span><h2>${esc(quotation.client)}</h2><p>${esc(quotation.company)}</p><p>${esc(quotation.contact)}</p><p>${esc(quotation.address)}</p></div>
-        <dl><div><dt>Date</dt><dd>${esc(quotation.date)}</dd></div><div><dt>Valid until</dt><dd>${esc(quotation.validUntil)}</dd></div><div><dt>Payment terms</dt><dd>${esc(quotation.payment)}</dd></div></dl>
-      </section>` : `<p class="pdf-continuation">Quotation QT-${esc(quotation.quotationNo)} · continued</p>`}
-      <table class="pdf-line-items"><thead><tr><th>Description</th><th>Qty</th><th>Unit price</th><th>Amount</th></tr></thead><tbody>${itemRows || emptyRow}</tbody></table>
-      ${isLastPage ? `<section class="pdf-total-due"><span>Total due</span><strong>${money(quotation.total)}</strong></section>` : ""}
+      <header class="pdf-letterhead"><img src="../Images/colorwaysLogo.jpg" alt="Colorways logo"><strong>COLORWAYS OFFICE AND SCHOOL SUPPLIES</strong><span>0521 Arnaldo Highway, Brgy. Santiago, General Trias City, Cavite</span><span>(046) 4873741 / 09660042202</span></header>
+      ${isFirstPage ? `<section class="pdf-recipient"><strong>TO:</strong><strong>${esc(quotation.client)}</strong><span>${esc(quotation.contact)}</span><span>${esc(quotation.company)}</span><span>${esc(quotation.address)}</span></section>
+      <div class="pdf-subject"><strong>SUBJECT: QUOTATION FOR REQUESTED ITEMS</strong><span>Date: ${esc(quotation.date)}<br>No.: QT-${esc(quotation.quotationNo)}</span></div>` : `<p class="pdf-continuation">QT-${esc(quotation.quotationNo)} · QUOTATION FOR REQUESTED ITEMS · continued</p>`}
+      <hr class="pdf-reference-rule">
+      <table class="pdf-line-items pdf-reference-table"><thead><tr><th>QTY</th><th>UOM</th><th>ITEM</th><th>DESCRIPTION</th><th>UNIT PRICE</th><th>TOTAL PRICE</th></tr></thead><tbody>${itemRows || emptyRow}</tbody></table>
+      ${isLastPage ? `<p class="pdf-reference-nothing">**** NOTHING FOLLOWS ****</p>
+      <section class="pdf-reference-total"><strong>TOTAL QUOTED PRICE:</strong><strong>${documentMoney(quotation.total)}</strong></section>
+      <section class="pdf-reference-terms"><strong>TERMS AND CONDITIONS:</strong><p>1. Prices quoted herein are valid for thirty (30) days from the date of this quotation unless otherwise stated.</p><p>2. Delivery lead time is 1-3 days depending on order volume, and may take up to 7 days for bulk orders.</p></section>
+      <section class="pdf-reference-signature"><strong>RYUJI S. FLORENDO</strong><span>COLORWAYS OFFICE AND SCHOOL SUPPLIES</span></section>
+      <p class="pdf-reference-generated">*** THIS IS SYSTEM GENERATED QUOTATION ***</p>` : ""}
     </article>`;
   }
 
@@ -362,6 +355,7 @@
     $("#delete-selected").disabled = !quotation;
     $("#delete-current").disabled = !quotation;
     $("#print-preview").disabled = !quotation;
+    $("#edit-current").disabled = !quotation || !canEditQuotations();
     $("#request-revision").disabled = !quotation;
     $("#preview-client").textContent = quotation?.client || "Select a quotation";
     $("#preview-number").textContent = quotation ? `QT-${quotation.quotationNo}` : "";
@@ -469,6 +463,17 @@
 
   $("#delete-selected").addEventListener("click", () => selectedId && askDelete(selectedId));
   $("#delete-current").addEventListener("click", () => selectedId && askDelete(selectedId));
+  $("#edit-current").addEventListener("click", () => {
+    const quotation = selectedQuotation();
+    if (!quotation) return;
+    try {
+      sessionStorage.setItem("colorways.quotation.edit", JSON.stringify(quotation));
+      window.location.href = "quotation.html";
+    } catch (error) {
+      console.error("Could not open the quotation for editing.", error);
+      toast("Couldn't prepare this quotation for editing. Browser session storage may be unavailable.", 4500);
+    }
+  });
   $("#confirm-saved-delete").addEventListener("click", deleteQuotation);
   $("#print-preview").addEventListener("click", openPdfPreview);
   $("#pdf-preview-close").addEventListener("click", () => pdfPreviewDialog.close());

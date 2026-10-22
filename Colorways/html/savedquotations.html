@@ -9,10 +9,11 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../css/styles.css">
   <link rel="stylesheet" href="../css/app.css">
+  <link rel="stylesheet" href="../css/quotation.css">
   <script src="../js/theme.js"></script>
   <script src="../js/auth.js"></script>
   <script src="../js/app.js" defer></script>
-  <script src="../js/savedquotations.js?v=20261021-order-totals" defer></script>
+  <script src="../js/savedquotations.js?v=20261022-quote-v3" defer></script>
 </head>
 <body class="app" data-page="saved">
 
@@ -101,11 +102,14 @@
             <button class="button button--danger-outline" id="delete-current" type="button" disabled>
               <i data-icon="trash" data-size="14"></i> Delete
             </button>
+            <button class="button button--ghost" id="edit-current" type="button" disabled>
+              <i data-icon="pencil" data-size="14"></i> Edit quotation
+            </button>
             <button class="button button--ghost" id="print-preview" type="button" disabled>
               <i data-icon="list" data-size="14"></i> Preview Quotation
             </button>
           </footer>
-          <p class="saved-readonly-note">Saved original · Read-only for all roles</p>
+          <p class="saved-readonly-note">Select Edit quotation to update this saved record.</p>
         </section>
       </section>
     </main>
