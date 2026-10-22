@@ -9,9 +9,11 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../css/styles.css">
   <link rel="stylesheet" href="../css/app.css">
+  <link rel="stylesheet" href="../css/quotation.css">
   <script src="../js/theme.js"></script>
   <script src="../js/auth.js"></script>
   <script src="../js/app.js" defer></script>
+  <script src="../js/quotation.js?v=20261022-quote-v3" defer></script>
 </head>
 <body class="app" data-page="quotation">
 
@@ -27,9 +29,116 @@
       </div>
     </header>
 
-    <!-- Intentionally empty for now: the quotation tools come later. -->
-    <main class="content" aria-label="Quotation"></main>
+    <main class="content quotation-page" aria-label="Quotation">
+      <header class="quote-heading">
+        <div>
+          <p class="quote-eyebrow">SALES WORKSPACE</p>
+          <h1>Create a quotation</h1>
+          <p class="quote-heading__copy">Choose products, confirm your client, then preview or save a professional quote.</p>
+        </div>
+        <a class="button button--ghost" href="savedquotations.html">
+          <i data-icon="cloud" data-size="16"></i> Saved quotations
+        </a>
+      </header>
+
+      <section class="quote-toolbar" aria-label="Product search and filters">
+        <label class="quote-search">
+          <i data-icon="search" data-size="18"></i>
+          <span class="sr-only">Search products</span>
+          <input id="product-search" type="search" placeholder="Search products by name, SKU or brand" autocomplete="off">
+        </label>
+        <label class="quote-filter"><span>Unit</span><select id="uom-filter" aria-label="Filter by unit"><option value="all">All units</option></select></label>
+        <label class="quote-filter"><span>Brand</span><select id="brand-filter" aria-label="Filter by brand"><option value="all">All brands</option></select></label>
+        <span class="quote-result-count" id="product-count" aria-live="polite"></span>
+      </section>
+
+      <div class="quote-layout">
+        <section class="catalog-panel" aria-labelledby="catalog-heading">
+          <header class="panel-heading">
+            <div><h2 id="catalog-heading">Product catalogue</h2><p>Select products to add them to this quotation.</p></div>
+            <span class="catalog-selection" id="selection-count">0 selected</span>
+          </header>
+          <div class="product-grid" id="product-grid" aria-live="polite"></div>
+          <footer class="catalog-footer">
+            <p>Prices shown are from your current inventory.</p>
+            <button class="button" id="add-selected" type="button" disabled><i data-icon="plus" data-size="15"></i> Add selected</button>
+          </footer>
+        </section>
+
+        <aside class="quote-panel" aria-labelledby="quote-panel-heading">
+          <header class="quote-panel__head">
+            <div><p class="quote-eyebrow">CURRENT TRANSACTION</p><h2 id="quote-panel-heading">Quotation details</h2></div>
+            <button class="icon-button" id="reset-quote" type="button" aria-label="Start a new quotation" title="Start a new quotation"><i data-icon="undo" data-size="17"></i></button>
+          </header>
+
+          <label class="client-select-label" for="client-select">Prepared for</label>
+          <div class="client-select-row">
+            <select id="client-select" aria-label="Select client"></select>
+            <button class="icon-button" id="edit-client" type="button" aria-label="Edit selected client" title="Edit selected client"><i data-icon="pencil" data-size="15"></i></button>
+          </div>
+          <div class="client-mini" id="client-summary"></div>
+
+          <div class="quote-options">
+            <label class="wholesale-toggle"><input id="wholesale-toggle" type="checkbox"><span class="toggle-track" aria-hidden="true"></span><span><strong>Wholesale pricing</strong><small>Use inventory wholesale prices</small></span></label>
+            <button class="text-action" id="new-client" type="button"><i data-icon="plus" data-size="14"></i> New client</button>
+          </div>
+
+          <div class="quote-items-heading">
+            <div><h3>Items</h3><span id="cart-count">0 items</span></div>
+            <button class="text-action text-action--danger" id="delete-selected-items" type="button" disabled><i data-icon="trash" data-size="14"></i> Remove</button>
+          </div>
+          <div class="quote-table-wrap">
+            <table class="quote-table">
+              <thead><tr><th class="quote-check"><span class="sr-only">Select</span></th><th>Item</th><th>Qty</th><th>Price</th><th>Total</th></tr></thead>
+              <tbody id="quote-items">
+                <tr><td colspan="5" class="cart-empty"><span class="empty-cart-icon"><i data-icon="list" data-size="21"></i></span><strong>Your quotation is empty</strong><span>Add items from the catalogue to get started.</span></td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="quote-total-block">
+            <div class="quote-subtotal"><span>Subtotal</span><strong id="quote-subtotal">₱0.00</strong></div>
+            <div class="quote-total"><span>Total quoted price</span><strong id="quote-total">₱0.00</strong></div>
+            <p>Prices are in Philippine pesos.</p>
+          </div>
+
+          <div class="quote-panel__actions">
+            <button class="button button--ghost" id="manage-presets" type="button"><i data-icon="list" data-size="15"></i> Presets</button>
+            <button class="button button--ghost" id="preview-quote" type="button" disabled>Preview quotation</button>
+            <button class="button" id="save-quote" type="button" disabled><i data-icon="check" data-size="15"></i> Save quotation</button>
+          </div>
+          <p class="quote-save-note" id="save-note" aria-live="polite"></p>
+        </aside>
+      </div>
+    </main>
   </div>
+
+  <dialog class="quote-dialog" id="client-dialog" aria-labelledby="client-dialog-title">
+    <form id="client-form">
+      <header class="quote-dialog__head"><div><p class="quote-eyebrow">CLIENT INFORMATION</p><h2 id="client-dialog-title">New client</h2></div><button class="icon-button" type="button" data-dialog-close aria-label="Close">×</button></header>
+      <div class="client-form-grid">
+        <label class="quote-field"><span>Contact name <b>*</b></span><input name="name" required maxlength="100"></label>
+        <label class="quote-field"><span>Company <b>*</b></span><input name="company" required maxlength="120"></label>
+        <label class="quote-field quote-field--wide"><span>Address <b>*</b></span><input name="address" required maxlength="200"></label>
+        <label class="quote-field"><span>Mobile number</span><input name="mobile" maxlength="40"></label>
+        <label class="quote-field"><span>Designation</span><input name="designation" maxlength="100"></label>
+        <label class="quote-field quote-field--wide"><span>Payment terms</span><input name="paymentTerms" maxlength="100" placeholder="e.g. Cash on Delivery"></label>
+      </div>
+      <footer class="quote-dialog__actions"><button class="button button--ghost" type="button" data-dialog-close>Cancel</button><button class="button button--ghost" type="button" id="client-reset">Reset</button><button class="button" type="submit" id="client-submit">Add client</button></footer>
+    </form>
+  </dialog>
+
+  <dialog class="quote-dialog quote-dialog--wide" id="preset-dialog" aria-labelledby="preset-dialog-title">
+    <header class="quote-dialog__head"><div><p class="quote-eyebrow">QUICK START</p><h2 id="preset-dialog-title">Quotation presets</h2><p>Save and reuse common item selections.</p></div><button class="icon-button" type="button" data-dialog-close aria-label="Close">×</button></header>
+    <form id="preset-form" class="preset-create-form"><label class="quote-field"><span>Preset name</span><input id="preset-name" required maxlength="80" placeholder="e.g. Monthly office supplies"></label><button class="button" type="submit">Save current items</button></form>
+    <div class="preset-list" id="preset-list"></div>
+    <section class="preset-editor" id="preset-editor" hidden></section>
+  </dialog>
+
+  <dialog class="quote-dialog quote-dialog--preview" id="preview-dialog" aria-labelledby="preview-dialog-title">
+    <header class="preview-toolbar"><div><p class="quote-eyebrow">DOCUMENT PREVIEW</p><h2 id="preview-dialog-title">Quotation preview</h2></div><div><button class="button button--ghost" type="button" data-dialog-close>Cancel</button><button class="button" id="print-quote" type="button">Print quotation</button></div></header>
+    <article class="quotation-document" id="quotation-document"></article>
+  </dialog>
 
 </body>
 </html>
