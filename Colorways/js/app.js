@@ -2,8 +2,10 @@
    Renders the hover-expanding sidebar (admin or employee version), fills in the
    signed-in user, and exposes small helpers (icons, toast, data store) on
    window.Colorways. */
-(() => {
+(async () => {
   "use strict";
+
+  if (!(await window.ColorwaysBackend.ready)) return;
 
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -94,30 +96,9 @@
   const access = (...on) => Object.fromEntries(ACCESS.map(({ key }) => [key, on.includes(key)]));
 
   // Sample data — replace with real records from your backend.
-  const seedEmployees = () => [
-    { id: "e1", name: "Sir Brame", email: "Sirbrame@gmail.com", password: "sample-pass-1", access: access("quotation", "saved", "settings", "clients", "inventory") },
-    { id: "e2", name: "Maria Santos", email: "maria.santos@example.com", password: "sample-pass-2", access: access("quotation", "saved", "settings", "clients") },
-    { id: "e3", name: "Juan Dela Cruz", email: "juan.delacruz@example.com", password: "sample-pass-3", access: access("quotation", "saved", "settings", "inventory") },
-    { id: "e4", name: "Ana Reyes", email: "ana.reyes@example.com", password: "sample-pass-4", access: access("quotation", "saved", "settings", "clients", "inventory") },
-    { id: "e5", name: "Paolo Lim", email: "paolo.lim@example.com", password: "sample-pass-5", access: access("quotation", "saved", "settings") },
-  ];
-
-  const seedLogs = () => [
-    { id: "l1", employee: "Sir Brame", at: "2026-10-16T02:01:08+08:00", activity: "Quotation Created", module: "Quotations", detail: "Created a new quotation." },
-    { id: "l2", employee: "Maria Santos", at: "2026-10-15T21:15:54+08:00", activity: "Accessed Inventory", module: "Inventory", detail: "Opened the inventory list." },
-    { id: "l3", employee: "Juan Dela Cruz", at: "2026-10-12T21:30:12+08:00", activity: "Added Item Inventory", module: "Inventory", detail: "Added a new inventory item." },
-    { id: "l4", employee: "Ana Reyes", at: "2026-10-05T21:12:08+08:00", activity: "Edited Item Inventory", module: "Inventory", detail: "Edited an existing inventory item." },
-    { id: "l5", employee: "Sir Brame", at: "2026-09-21T23:41:08+08:00", activity: "Login", module: "Administration", detail: "Signed in to the workspace." },
-  ];
-
-  // Sample clients. `purchased` and `quotations` are filled in by the Quotation page once it
-  // exists; here they are just examples so the Clients table has something to show.
-  const seedClients = () => [
-    { id: "c1", name: "Sir Brome", company: "Brome, Food Eatery Industries", clientId: "1", address: "123 Rizal Avenue, Barangay San Jose", mobile: "0912-345-6789", purchased: [{ item: "A4 Bondpaper", qty: "3 Boxes" }], designation: "Company Owner", paymentTerms: "Cash on Delivery (COD)", quotations: 60 },
-    { id: "c2", name: "Sir Niko", company: "Brome, Food Eatery Industries", clientId: "2", address: "123 Rizal Avenue, Barangay San Jose", mobile: "0912-345-6789", purchased: [{ item: "Crayons", qty: "3-PCS" }], designation: "Company Owner", paymentTerms: "Cash on Delivery (COD)", quotations: 1 },
-    { id: "c3", name: "Sir Dayon", company: "Brome, Food Eatery Industries", clientId: "3", address: "123 Rizal Avenue, Barangay San Jose", mobile: "0912-345-6789", purchased: [{ item: "Pencil", qty: "10-PCS" }], designation: "Company Owner", paymentTerms: "Cash on Delivery (COD)", quotations: 4 },
-    { id: "c4", name: "Sir Ryzen", company: "NVIDIA", clientId: "4", address: "123 Rizal Avenue, Barangay San Jose", mobile: "0912-345-6789", purchased: [{ item: "RYZEN 5 AMD", qty: "10-PCS" }], designation: "Company Owner", paymentTerms: "Cash on Delivery (COD)", quotations: 1 },
-  ];
+  const seedEmployees = () => [];
+  const seedLogs = () => [];
+  const seedClients = () => [];
 
   function load(key, seed) {
     try {
@@ -192,6 +173,7 @@
 
   const NAV = [
     ...(isAdmin ? [{ label: "Employees", icon: "users", href: "employees.html", pages: ["employees", "log"] }] : []),
+    ...(isAdmin ? [{ label: "Archive", icon: "database", href: "archive.html", pages: ["archive"] }] : []),
     ...WORKSPACES
       .filter(canOpen)
       .map((w) => ({ label: w.label, icon: w.icon, href: w.href, pages: w.href ? [w.key] : undefined })),

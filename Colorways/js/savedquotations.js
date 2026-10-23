@@ -1,6 +1,8 @@
 /* Saved Quotations — searchable list, status editing, and document preview. */
-(() => {
+(async () => {
   "use strict";
+
+  if (!(await window.ColorwaysBackend.ready)) return;
 
   const app = window.Colorways;
   if (!app) return;
@@ -118,12 +120,12 @@
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw === null) {
-        const seeded = makeSamples();
+        const seeded = [];
         localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
         return seeded;
       }
       const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed)) return makeSamples();
+      if (!Array.isArray(parsed)) return [];
       let records = parsed;
 
       let sampleDataUpdated = false;
@@ -152,7 +154,7 @@
       }
       return validRecords.map((record, index) => normaliseQuotation(record, index)).filter(Boolean);
     } catch (_) {
-      return makeSamples();
+      return [];
     }
   }
 

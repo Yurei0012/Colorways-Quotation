@@ -6,33 +6,42 @@
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
-  /* ---------- API stubs (replace with fetch calls) ---------- */
-
-  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
+  /* ---------- Server authentication ---------- */
   const api = {
-    // Prototype check lives in auth.js (administrator or a registered employee).
-    // Swap for a real request to your server. Resolves to { role } for the redirect.
     async signIn({ account, password }) {
-      await wait(500);
-      const identity = window.ColorwaysAuth.authenticate(account, password);
-      if (!identity) throw new Error("Incorrect account or password.");
-      if (identity.restricted) {
-        // Right email and password, but an admin has left every access box unticked.
-        const restricted = new Error(window.ColorwaysAuth.RESTRICTED_MESSAGE);
-        restricted.restricted = true;
-        throw restricted;
-      }
+      const response = await fetch("/api/auth/login", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ account, password }),
+      });
+      const identity = await response.json();
+      if (!response.ok) throw new Error(identity.error || "Incorrect account or password.");
       if (!window.ColorwaysAuth.start(identity)) {
+        await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
         throw new Error("Your browser is blocking session storage, so sign-in can't continue.");
       }
       return identity;
     },
-    async sendCode(/* email */) {
-      await wait(500);
+    async sendCode(email) {
+      const response = await fetch("/api/auth/forgot-password", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Unable to send a reset code.");
     },
-    async resetPassword(/* { email, code, password } */) {
-      await wait(700);
+    async resetPassword(payload) {
+      const response = await fetch("/api/auth/reset-password", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Unable to reset the password.");
     },
   };
 
@@ -137,8 +146,8 @@
 
   /* ---------- Show / hide password ---------- */
 
-  $$("[data-toggle-password]").forEach((button) => {
-    const input = document.getElementById(button.dataset.togglePassword);
+  $$("[data-toggle-password], .input-wrap .eye").forEach((button) => {
+    const input = document.getElementById(button.dataset.togglePassword) || $(".input", button.closest(".input-wrap"));
     if (!input) return;
 
     button.addEventListener("click", () => {
