@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import re
 import secrets
@@ -79,7 +80,10 @@ def init_database():
     database = connect()
     try:
         with database.cursor() as cursor:
-            cursor.execute(DATABASE_SCHEMA.read_text(encoding="utf-8").strip())
+            schema = DATABASE_SCHEMA.read_text(encoding="utf-8")
+            for statement in schema.split(";"):
+                if statement.strip():
+                    cursor.execute(statement.strip())
         database.commit()
     finally:
         database.close()
@@ -129,6 +133,65 @@ def current_user():
 
 def error(message, status):
     return jsonify({"error": message}), status
+
+
+def quotation_user(require_quotation_access=False):
+    user = current_user()
+    if not user:
+        return None, error("Sign in to access quotations.", 401)
+    access = normalized_access(user.get("access"))
+    if user["role"] != "admin":
+        allowed = access.get("quotation")
+        if not require_quotation_access:
+            allowed = allowed or access.get("saved")
+        if not allowed:
+            return None, error("Quotation access required.", 403)
+    return user, None
+
+
+def validate_quotation(data):
+    if not isinstance(data, dict):
+        return None
+    quotation = dict(data)
+    quotation_id = quotation.get("id")
+    quotation_no = quotation.get("quotationNo")
+    items = quotation.get("items")
+    status = quotation.get("status", "Not Ordered")
+    try:
+        total = float(quotation.get("total", 0))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if (
+        not isinstance(quotation_id, str)
+        or not quotation_id.strip()
+        or len(quotation_id) > 64
+        or not isinstance(quotation_no, (str, int))
+        or not str(quotation_no).strip()
+        or len(str(quotation_no)) > 32
+        or not isinstance(items, list)
+        or not items
+        or len(items) > 1000
+        or any(not isinstance(item, dict) for item in items)
+        or not isinstance(status, str)
+        or status not in {"Not Ordered", "Ordered", "Sent", "Pending"}
+        or not math.isfinite(total)
+        or total < 0
+    ):
+        return None
+    quotation["id"] = quotation_id.strip()
+    quotation["quotationNo"] = str(quotation_no).strip()
+    quotation["status"] = status
+    quotation["total"] = round(total, 2)
+    return quotation
+
+
+def quotation_from_row(row):
+    data = row["data"]
+    if isinstance(data, str):
+        data = json.loads(data)
+    if not isinstance(data, dict):
+        raise ValueError("Stored quotation data must be a JSON object.")
+    return data
 
 
 def landing_page(user):
@@ -327,6 +390,153 @@ def delete_employee(user_id):
         connection.close()
     if not deleted:
         return error("Employee not found.", 404)
+    return jsonify({"ok": True})
+
+
+@app.get("/api/quotations")
+def list_quotations():
+    _, denied = quotation_user()
+    if denied:
+        return denied
+    connection = connect()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT data FROM quotations ORDER BY saved_at DESC, created_at DESC")
+            rows = cursor.fetchall()
+    finally:
+        connection.close()
+    return jsonify({"quotations": [quotation_from_row(row) for row in rows]})
+
+
+@app.post("/api/quotations")
+def create_quotation():
+    user, denied = quotation_user(require_quotation_access=True)
+    if denied:
+        return denied
+    quotation = validate_quotation(request.get_json(silent=True))
+    if not quotation:
+        return error("Provide a valid quotation with at least one item.", 400)
+    quotation["createdBy"] = user["name"]
+    connection = connect()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO quotations "
+                "(id, quotation_no, created_by_user_id, company, status, total, data) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                (
+                    quotation["id"],
+                    quotation["quotationNo"],
+                    user["id"],
+                    str(quotation.get("company") or quotation.get("client") or "Client")[:120],
+                    quotation["status"],
+                    quotation["total"],
+                    json.dumps(quotation, ensure_ascii=False),
+                ),
+            )
+        connection.commit()
+    except IntegrityError:
+        connection.rollback()
+        return error("That quotation ID or number already exists.", 409)
+    finally:
+        connection.close()
+    return jsonify({"quotation": quotation}), 201
+
+
+@app.put("/api/quotations/<quotation_id>")
+def update_quotation(quotation_id):
+    _, denied = quotation_user(require_quotation_access=True)
+    if denied:
+        return denied
+    quotation = validate_quotation(request.get_json(silent=True))
+    if not quotation or quotation["id"] != quotation_id:
+        return error("Provide a valid quotation.", 400)
+    connection = connect()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT data FROM quotations WHERE id = %s", (quotation_id,))
+            row = cursor.fetchone()
+            if not row:
+                return error("Quotation not found.", 404)
+            original = quotation_from_row(row)
+            quotation["createdBy"] = original.get("createdBy", "Workspace user")
+            cursor.execute(
+                "UPDATE quotations SET quotation_no=%s, company=%s, status=%s, total=%s, "
+                "saved_at=CURRENT_TIMESTAMP, data=%s WHERE id=%s",
+                (
+                    quotation["quotationNo"],
+                    str(quotation.get("company") or quotation.get("client") or "Client")[:120],
+                    quotation["status"],
+                    quotation["total"],
+                    json.dumps(quotation, ensure_ascii=False),
+                    quotation_id,
+                ),
+            )
+        connection.commit()
+    except IntegrityError:
+        connection.rollback()
+        return error("That quotation ID or number already exists.", 409)
+    finally:
+        connection.close()
+    return jsonify({"quotation": quotation})
+
+
+@app.patch("/api/quotations/<quotation_id>")
+def update_quotation_details(quotation_id):
+    _, denied = quotation_user()
+    if denied:
+        return denied
+    updates = request.get_json(silent=True)
+    if not isinstance(updates, dict) or not updates or not set(updates).issubset({"status", "revisionRequest"}):
+        return error("Only quotation status and revision requests can be changed here.", 400)
+    status = updates.get("status")
+    revision_request = updates.get("revisionRequest")
+    if status is not None and (
+        not isinstance(status, str) or status not in {"Not Ordered", "Ordered", "Sent", "Pending"}
+    ):
+        return error("Choose a valid quotation status.", 400)
+    if revision_request is not None and (
+        not isinstance(revision_request, str) or len(revision_request) > 500
+    ):
+        return error("Revision requests must be 500 characters or fewer.", 400)
+
+    connection = connect()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT data FROM quotations WHERE id = %s", (quotation_id,))
+            row = cursor.fetchone()
+            if not row:
+                return error("Quotation not found.", 404)
+            quotation = quotation_from_row(row)
+            if status is not None:
+                quotation["status"] = status
+            if revision_request is not None:
+                quotation["revisionRequest"] = revision_request
+            cursor.execute(
+                "UPDATE quotations SET status=%s, data=%s WHERE id=%s",
+                (quotation.get("status", "Not Ordered"), json.dumps(quotation, ensure_ascii=False), quotation_id),
+            )
+        connection.commit()
+    finally:
+        connection.close()
+    return jsonify({"quotation": quotation})
+
+
+@app.delete("/api/quotations/<quotation_id>")
+def delete_quotation(quotation_id):
+    _, denied = quotation_user()
+    if denied:
+        return denied
+    connection = connect()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("DELETE FROM quotations WHERE id = %s", (quotation_id,))
+            deleted = cursor.rowcount
+        connection.commit()
+    finally:
+        connection.close()
+    if not deleted:
+        return error("Quotation not found.", 404)
     return jsonify({"ok": True})
 
 

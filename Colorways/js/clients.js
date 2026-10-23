@@ -44,21 +44,9 @@
 
   /* ---------- Rendering ---------- */
 
-  // The client record holds the starting figures (the sample clients' history). On top of that,
-  // every quotation saved for the client on the Quotation page counts as one more quotation, and
-  // its lines are added to Items Purchased. They are worked out each time the table draws, so
-  // deleting or editing a saved quotation changes them straight away.
-  const QUOTATIONS_KEY = "colorways.quotations";
+  // The client record holds the starting figures (the sample clients' history). Database-backed
+  // quotations add to the count and purchased-item totals shown here.
   let saved = [];
-
-  function readSaved() {
-    try {
-      const list = JSON.parse(localStorage.getItem(QUOTATIONS_KEY) || "[]");
-      return Array.isArray(list) ? list.filter((q) => q && typeof q === "object") : [];
-    } catch (_) {
-      return [];
-    }
-  }
 
   const quotationsOf = (client) => saved.filter((q) => String(q.clientId ?? "") === String(client.id));
   const quotationCount = (client) => (Number(client.quotations) || 0) + quotationsOf(client).length;
@@ -123,7 +111,6 @@
   }
 
   function render() {
-    saved = readSaved();
     const list = store.clients.filter(matches);
     if (list.length) {
       tbody.innerHTML = list.map(rowHtml).join("");
@@ -246,4 +233,14 @@
   });
 
   render();
+  const currentUser = auth.session();
+  if (currentUser && (currentUser.role === "admin" || currentUser.access?.quotation || currentUser.access?.saved)) {
+    window.ColorwaysQuotationApi.list().then((records) => {
+      saved = records.filter((quotation) => quotation && typeof quotation === "object");
+      render();
+    }).catch((error) => {
+      console.error("Could not load quotations for client history.", error);
+      toast(error.message || "Quotation history could not be loaded.", 4500);
+    });
+  }
 })();

@@ -12,3 +12,22 @@ CREATE TABLE IF NOT EXISTS users (
 ) ENGINE=InnoDB
   DEFAULT CHARSET=utf8mb4
   COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS quotations (
+  id VARCHAR(64) NOT NULL PRIMARY KEY,
+  quotation_no VARCHAR(32) NOT NULL,
+  created_by_user_id CHAR(36) NOT NULL,
+  company VARCHAR(120) NOT NULL,
+  status ENUM('Not Ordered', 'Ordered', 'Sent', 'Pending') NOT NULL DEFAULT 'Not Ordered',
+  total DECIMAL(14, 2) NOT NULL DEFAULT 0,
+  saved_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  data JSON NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_quotations_number (quotation_no),
+  KEY ix_quotations_saved_at (saved_at),
+  KEY ix_quotations_creator (created_by_user_id)
+) ENGINE=InnoDB
+  DEFAULT CHARSET=utf8mb4
+  COLLATE=utf8mb4_unicode_ci;

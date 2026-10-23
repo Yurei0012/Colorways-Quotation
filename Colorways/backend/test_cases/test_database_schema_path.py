@@ -38,14 +38,15 @@ class DatabaseSetupTests(unittest.TestCase):
         backend_dir = Path(app.__file__).resolve().parent
         schema_path = backend_dir.parent / "database" / "colorways-database.sql"
         self.assertTrue(schema_path.is_file(), "colorways-database.sql should be in Colorways/database")
-        schema = schema_path.read_text(encoding="utf-8").strip()
+        schema = [statement.strip() for statement in schema_path.read_text(encoding="utf-8").split(";") if statement.strip()]
         statements = []
         connections = [FakeConnection(statements), FakeConnection(statements)]
 
         with patch.object(app, "connect", side_effect=connections):
             app.init_database()
 
-        self.assertIn(schema, [statement.strip() for statement in statements])
+        self.assertEqual(schema, [statement.strip() for statement in statements[1:]])
+        self.assertIn("CREATE TABLE IF NOT EXISTS quotations", schema[1])
         self.assertTrue(app.app.config["DB_READY"])
 
 

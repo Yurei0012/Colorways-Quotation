@@ -1,4 +1,4 @@
-/* Quotation workspace — catalogue, client selection, reusable presets and local quotation saving. */
+/* Quotation workspace — catalogue, client selection, reusable presets and quotation saving. */
 (() => {
   "use strict";
 
@@ -6,7 +6,6 @@
   if (!app) return;
 
   const { $, escapeHtml, toast, store } = app;
-  const QUOTATIONS_KEY = "colorways.quotations";
   const INVENTORY_KEY = "colorways.inventory";
   const CLIENTS_KEY = "colorways.clients.v2";
   const PRESETS_KEY = "colorways.quotation.presets";
@@ -52,6 +51,8 @@
   let editingPresetId = null;
   let editingQuotation = null;
   let savedQuotationId = null;
+  let savedQuotations = [];
+  let quotationsReady = false;
   let initialClientValues = {};
   let saving = false;
 
@@ -176,7 +177,7 @@
   function updateQuoteActions() {
     const ready = cart.length > 0 && Boolean(selectedClient());
     $("#preview-quote").disabled = !ready;
-    $("#save-quote").disabled = !ready || saving || Boolean(savedQuotationId && !editingQuotation);
+    $("#save-quote").disabled = !ready || saving || !quotationsReady || Boolean(savedQuotationId && !editingQuotation);
     wholesaleToggle.disabled = !canEditDraft();
     $("#manage-presets").disabled = !canEditDraft();
     $("#reset-quote").title = savedQuotationId ? "Start a new quotation" : "Reset current quotation";
@@ -330,7 +331,7 @@
       && text(client.company) === text(editingQuotation.company)
       && text(client.designation) === text(editingQuotation.designation);
     return {
-      quotationNo: editingQuotation?.quotationNo || quoteNumber(readArray(QUOTATIONS_KEY)),
+      quotationNo: editingQuotation?.quotationNo || quoteNumber(savedQuotations),
       id: editingQuotation?.id || store.newId("q"),
       clientId: client.id,
       client: client.name || client.company,
@@ -365,8 +366,12 @@
     };
   }
 
-  function saveQuotation() {
+  async function saveQuotation() {
     if (saving || (savedQuotationId && !editingQuotation)) return;
+    if (!quotationsReady) {
+      toast("Quotations are still loading. Please try again in a moment.");
+      return;
+    }
     const client = selectedClient();
     if (!client) {
       toast("Select a client before saving the quotation.");
@@ -379,21 +384,15 @@
     saving = true;
     updateQuoteActions();
     try {
-      const records = readArray(QUOTATIONS_KEY);
       const quotation = makeQuotation();
-      if (editingQuotation) {
-        const recordIndex = records.findIndex((record) => record && String(record.id) === String(editingQuotation.id));
-        if (recordIndex < 0) {
-          toast("This saved quotation no longer exists. Refresh Saved Quotations and try again.", 4500);
-          return;
-        }
-        records[recordIndex] = quotation;
-      } else {
-        records.push(quotation);
-      }
-      localStorage.setItem(QUOTATIONS_KEY, JSON.stringify(records));
-      savedQuotationId = quotation.id;
       const wasEditing = Boolean(editingQuotation);
+      const saved = wasEditing
+        ? await window.ColorwaysQuotationApi.update(quotation)
+        : await window.ColorwaysQuotationApi.create(quotation);
+      const existingIndex = savedQuotations.findIndex((record) => String(record.id) === String(saved.id));
+      if (existingIndex < 0) savedQuotations.push(saved);
+      else savedQuotations[existingIndex] = saved;
+      savedQuotationId = saved.id;
       editingQuotation = null;
       store.addLog({
         activity: wasEditing ? "Quotation Updated" : "Quotation Created",
@@ -407,7 +406,7 @@
       toast(`Quotation QT-${quotation.quotationNo} ${wasEditing ? "updated" : "saved"}.`);
     } catch (error) {
       console.error("Could not save quotation.", error);
-      toast("Quotation could not be saved. Browser storage may be unavailable or full.", 4500);
+      toast(error.message || "Quotation could not be saved to the database.", 4500);
     } finally {
       saving = false;
       updateQuoteActions();
@@ -449,7 +448,7 @@
       return;
     }
     const saved = savedQuotationId && !editingQuotation
-      ? readArray(QUOTATIONS_KEY).find((record) => String(record.id) === String(savedQuotationId))
+      ? savedQuotations.find((record) => String(record.id) === String(savedQuotationId))
       : null;
     const quotation = saved || makeQuotation();
     $("#quotation-document").innerHTML = documentMarkup(quotation);
@@ -750,4 +749,12 @@
   restoreQuotationForEdit();
   initFilters();
   render();
+  window.ColorwaysQuotationApi.list().then((records) => {
+    savedQuotations = records;
+    quotationsReady = true;
+    updateQuoteActions();
+  }).catch((error) => {
+    console.error("Could not load quotations from the database.", error);
+    toast(error.message || "Saved quotations could not be loaded from the database.", 5000);
+  });
 })();

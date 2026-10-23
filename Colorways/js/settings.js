@@ -21,9 +21,8 @@
   // workspace owner's real address.
   const OWNER_EMAIL = "imabnome@gmail.com";
 
-  // Where the Quotation and Inventory pages keep their records. A backup holds whatever is
-  // saved here, so it is empty until those pages have been opened and used.
-  const DATA_KEYS = { quotations: "colorways.quotations", products: "colorways.inventory" };
+  // Inventory remains browser-local; quotations are stored in MySQL.
+  const DATA_KEYS = { products: "colorways.inventory" };
 
   const FOOTER_KEY = "colorways.pdfFooter";
 
@@ -173,8 +172,18 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  $("#download-backup").addEventListener("click", () => {
-    const quotations = readList(DATA_KEYS.quotations);
+  $("#download-backup").addEventListener("click", async () => {
+    let quotations = [];
+    const user = auth.session();
+    if (user && (user.role === "admin" || user.access?.quotation || user.access?.saved)) {
+      try {
+        quotations = await window.ColorwaysQuotationApi.list();
+      } catch (error) {
+        console.error("Could not load quotations for the backup.", error);
+        toast(error.message || "Backup could not load quotations from the database.", 5000);
+        return;
+      }
+    }
     const products = readList(DATA_KEYS.products);
     const payload = {
       app: "Colorways Quotation System",
