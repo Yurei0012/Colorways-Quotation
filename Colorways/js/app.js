@@ -46,6 +46,7 @@
     moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/>',
     arrowRight: '<path d="M5 12h14M13 6l6 6-6 6"/>',
     chevronDown: '<path d="m6 9 6 6 6-6"/>',
+    pencil: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
   };
 
   function icon(name, size = 16) {
@@ -88,7 +89,7 @@
   };
   const ACCESS = window.ColorwaysAuth.accessKeys.map((key) => ({ key, label: ACCESS_LABELS[key] || key }));
 
-  const KEYS = { employees: "colorways.employees", logs: "colorways.logs" };
+  const KEYS = { employees: "colorways.employees", logs: "colorways.logs", clients: "colorways.clients.v2", archives: "colorways.archives" };
 
   const access = (...on) => Object.fromEntries(ACCESS.map(({ key }) => [key, on.includes(key)]));
 
@@ -109,6 +110,15 @@
     { id: "l5", employee: "Sir Brame", at: "2026-09-21T23:41:08+08:00", activity: "Login", module: "Administration", detail: "Signed in to the workspace." },
   ];
 
+  // Sample clients. `purchased` and `quotations` are filled in by the Quotation page once it
+  // exists; here they are just examples so the Clients table has something to show.
+  const seedClients = () => [
+    { id: "c1", name: "Sir Brome", company: "Brome, Food Eatery Industries", clientId: "1", address: "123 Rizal Avenue, Barangay San Jose", mobile: "0912-345-6789", purchased: [{ item: "A4 Bondpaper", qty: "3 Boxes" }], designation: "Company Owner", paymentTerms: "Cash on Delivery (COD)", quotations: 60 },
+    { id: "c2", name: "Sir Niko", company: "Brome, Food Eatery Industries", clientId: "2", address: "123 Rizal Avenue, Barangay San Jose", mobile: "0912-345-6789", purchased: [{ item: "Crayons", qty: "3-PCS" }], designation: "Company Owner", paymentTerms: "Cash on Delivery (COD)", quotations: 1 },
+    { id: "c3", name: "Sir Dayon", company: "Brome, Food Eatery Industries", clientId: "3", address: "123 Rizal Avenue, Barangay San Jose", mobile: "0912-345-6789", purchased: [{ item: "Pencil", qty: "10-PCS" }], designation: "Company Owner", paymentTerms: "Cash on Delivery (COD)", quotations: 4 },
+    { id: "c4", name: "Sir Ryzen", company: "NVIDIA", clientId: "4", address: "123 Rizal Avenue, Barangay San Jose", mobile: "0912-345-6789", purchased: [{ item: "RYZEN 5 AMD", qty: "10-PCS" }], designation: "Company Owner", paymentTerms: "Cash on Delivery (COD)", quotations: 1 },
+  ];
+
   function load(key, seed) {
     try {
       const raw = localStorage.getItem(key);
@@ -126,6 +136,8 @@
 
   const employees = load(KEYS.employees, seedEmployees);
   const logs = load(KEYS.logs, seedLogs);
+  const clients = load(KEYS.clients, seedClients);
+  const archives = load(KEYS.archives, () => []); // copies of deleted records (Archives page)
 
   // Give every saved employee a full set of access flags. Records from before Quotation, Saved
   // Quotations and Settings could be switched off keep them on (they had them); anything the admin
@@ -136,6 +148,8 @@
 
   persist(KEYS.employees, employees);
   persist(KEYS.logs, logs);
+  persist(KEYS.clients, clients);
+  persist(KEYS.archives, archives);
 
   // Log entries use the signed-in person's saved name (falling back to their role).
   const actorName = () => {
@@ -148,8 +162,20 @@
   const store = {
     employees,
     logs,
+    clients,
+    archives,
     newId,
     saveEmployees: () => persist(KEYS.employees, employees),
+    saveClients: () => persist(KEYS.clients, clients),
+    // Keeps a copy of a deleted record for the admin-only Archives page. Call it right after the
+    // record is removed. type: "Employee" | "Inventory" | "Client" | "Quotation" | "Quotation Preset".
+    archive(type, record) {
+      const copy = JSON.parse(JSON.stringify(record || {}));
+      delete copy.password; // a sign-in password is never kept
+      if (typeof copy.image === "string" && copy.image.startsWith("data:")) delete copy.image; // uploaded pictures are big
+      archives.unshift({ id: newId("a"), type, archivedAt: new Date().toISOString(), archivedBy: actorName(), record: copy });
+      persist(KEYS.archives, archives);
+    },
     addLog({ employee = actorName(), activity, module, detail = "" }) {
       logs.unshift({ id: newId("l"), employee, at: new Date().toISOString(), activity, module, detail });
       if (logs.length > 200) logs.length = 200;
@@ -177,7 +203,7 @@
   const canOpen = (workspace) => isAdmin || Boolean(session.access[workspace.key]);
 
   const NAV = [
-    ...(isAdmin ? [{ label: "Employees", icon: "users", href: "employees.html", pages: ["employees", "log"] }] : []),
+    ...(isAdmin ? [{ label: "Employees", icon: "users", href: "employees.html", pages: ["employees", "log", "archives"] }] : []),
     ...WORKSPACES
       .filter(canOpen)
       .map((w) => ({ label: w.label, icon: w.icon, href: w.href, pages: w.href ? [w.key] : undefined })),

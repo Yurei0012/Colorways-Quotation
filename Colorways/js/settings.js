@@ -21,9 +21,9 @@
   // workspace owner's real address.
   const OWNER_EMAIL = "imabnome@gmail.com";
 
-  // Where the Quotation and Inventory pages will keep their records. Nothing
-  // writes to these yet, so a backup is empty until those pages exist.
-  const DATA_KEYS = { quotations: "colorways.quotations", products: "colorways.products" };
+  // Where the Quotation and Inventory pages keep their records. A backup holds whatever is
+  // saved here, so it is empty until those pages have been opened and used.
+  const DATA_KEYS = { quotations: "colorways.quotations", products: "colorways.inventory" };
 
   const FOOTER_KEY = "colorways.pdfFooter";
 

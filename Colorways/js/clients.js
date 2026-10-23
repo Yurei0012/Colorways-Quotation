@@ -44,7 +44,42 @@
 
   /* ---------- Rendering ---------- */
 
-  const itemsOf = (client) => (Array.isArray(client.purchased) ? client.purchased : []);
+  // The client record holds the starting figures (the sample clients' history). On top of that,
+  // every quotation saved for the client on the Quotation page counts as one more quotation, and
+  // its lines are added to Items Purchased. They are worked out each time the table draws, so
+  // deleting or editing a saved quotation changes them straight away.
+  const QUOTATIONS_KEY = "colorways.quotations";
+  let saved = [];
+
+  function readSaved() {
+    try {
+      const list = JSON.parse(localStorage.getItem(QUOTATIONS_KEY) || "[]");
+      return Array.isArray(list) ? list.filter((q) => q && typeof q === "object") : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  const quotationsOf = (client) => saved.filter((q) => String(q.clientId ?? "") === String(client.id));
+  const quotationCount = (client) => (Number(client.quotations) || 0) + quotationsOf(client).length;
+
+  function itemsOf(client) {
+    const base = Array.isArray(client.purchased) ? client.purchased : [];
+    const totals = new Map();
+    quotationsOf(client).forEach((quotation) => {
+      (Array.isArray(quotation.items) ? quotation.items : []).forEach((line) => {
+        const item = text(line.name || line.description);
+        if (!item) return;
+        const unit = text(line.uom);
+        const key = `${item.toLowerCase()}|${unit.toLowerCase()}`;
+        const row = totals.get(key) || { item, unit, qty: 0 };
+        row.qty += Number(line.qty ?? line.quantity) || 0;
+        totals.set(key, row);
+      });
+    });
+    const added = [...totals.values()].map((row) => ({ item: row.item, qty: `${row.qty}${row.unit ? ` ${row.unit}` : ""}` }));
+    return [...base, ...added];
+  }
 
   function itemsText(client) {
     return itemsOf(client).map((p) => `${text(p.item)} ${text(p.qty)}`).join(" ");
@@ -67,7 +102,7 @@
         <td>${purchased}</td>
         <td>${orDash(client.designation)}</td>
         <td>${orDash(client.paymentTerms)}</td>
-        <td>${escapeHtml(String(Number(client.quotations) || 0))}</td>
+        <td>${escapeHtml(String(quotationCount(client)))}</td>
         <td>
           <div class="row-actions">
             <button class="text-btn text-btn--edit" type="button" data-action="edit" aria-label="Edit ${name}">${icon("pencil", 12)} Edit</button>
@@ -88,6 +123,7 @@
   }
 
   function render() {
+    saved = readSaved();
     const list = store.clients.filter(matches);
     if (list.length) {
       tbody.innerHTML = list.map(rowHtml).join("");
@@ -192,6 +228,7 @@
 
     store.clients.splice(store.clients.indexOf(client), 1);
     store.saveClients();
+    store.archive("Client", client);
     store.addLog({
       activity: "Deleted Client",
       module: "Clients",

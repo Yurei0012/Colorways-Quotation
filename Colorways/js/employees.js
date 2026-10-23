@@ -160,6 +160,7 @@
     drafts.delete(emp.id);
     revealed.delete(emp.id);
     store.saveEmployees();
+    store.archive("Employee", emp);
     store.addLog({
       activity: "Deleted Employee",
       module: "Administration",
