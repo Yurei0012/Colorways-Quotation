@@ -5,7 +5,9 @@
   if (!app) return;
   const { $, $$, icon, escapeHtml, toast, fieldError, store } = app;
 
-  const KEYS = { items: "colorways.inventory", suppliers: "colorways.suppliers" };
+  // Flask + MySQL backend. Same origin when Flask serves the page (http://localhost:5000/html/inventory.html),
+  // otherwise (Live Server, file://) talk to Flask on port 5000. Override with window.COLORWAYS_API if needed.
+  const API = window.COLORWAYS_API || (location.port === "5000" ? "" : "http://localhost:5000");
   const LOW_STOCK_LIMIT = 8;
   const IMAGE_DIR = "../Images/inventory/";
   const FALLBACK_IMAGE = `${IMAGE_DIR}placeholder.svg`;
@@ -35,37 +37,23 @@
     return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${GLYPHS[name]}</svg>`;
   };
 
-  const seedItems = () => [
-    { id: "i1", name: "A4 Bondpaper 70gsm", brand: "Double A", sku: "INV-001", category: "Paper", supplier: "Shopee", stock: 24, uom: "ream", supplierPrice: 180, retailPrice: 198, wholesalePrice: 189, specialPrice: 183.6, image: `${IMAGE_DIR}bond-paper.svg` },
-    { id: "i2", name: "G2 Gel Pen 0.7mm Black", brand: "Pilot", sku: "INV-002", category: "Writing", supplier: "Shopee", stock: 18, uom: "box", supplierPrice: 72, retailPrice: 79.2, wholesalePrice: 75.6, specialPrice: 73.44, image: `${IMAGE_DIR}gel-pen.svg` },
-    { id: "i3", name: "Brother Label Tape TZe-231", brand: "Brother", sku: "INV-003", category: "Labels & Tape", supplier: "Lazada", stock: 0, uom: "pc", supplierPrice: 389, retailPrice: 427.9, wholesalePrice: 408.45, specialPrice: 396.78, image: `${IMAGE_DIR}label-tape.svg` },
-    { id: "i4", name: "Mongol #2 Pencil (Box of 12)", brand: "Faber-Castell", sku: "INV-004", category: "Writing", supplier: "Local Supplier", stock: 5, uom: "box", supplierPrice: 96, retailPrice: 105.6, wholesalePrice: 100.8, specialPrice: 97.92, image: `${IMAGE_DIR}pencils.svg` },
-    { id: "i5", name: "Epson 003 Ink Black 65ml", brand: "Epson", sku: "INV-005", category: "Ink & Toner", supplier: "Shopee", stock: 7, uom: "pc", supplierPrice: 285, retailPrice: 313.5, wholesalePrice: 299.25, specialPrice: 290.7, image: `${IMAGE_DIR}ink-bottle.svg` },
-    { id: "i6", name: "Manila Folder Long (100s)", brand: "Best Buy", sku: "INV-006", category: "Filing", supplier: "NBS Wholesale", stock: 32, uom: "pack", supplierPrice: 215, retailPrice: 236.5, wholesalePrice: 225.75, specialPrice: 219.3, image: `${IMAGE_DIR}folder.svg` },
-    { id: "i7", name: "Stapler No. 35", brand: "Max", sku: "INV-007", category: "Office Supplies", supplier: "Shopee", stock: 12, uom: "pc", supplierPrice: 145, retailPrice: 159.5, wholesalePrice: 152.25, specialPrice: 147.9, image: `${IMAGE_DIR}stapler.svg` },
-    { id: "i8", name: "Packaging Tape 48mm", brand: "Scotch", sku: "INV-009", category: "Labels & Tape", supplier: "Lazada", stock: 40, uom: "roll", supplierPrice: 38.5, retailPrice: 42.35, wholesalePrice: 40.43, specialPrice: 39.27, image: `${IMAGE_DIR}packaging-tape.svg` },
-  ];
-
-  const seedSuppliers = () => ["Shopee", "Lazada", "Local Supplier", "NBS Wholesale"].map((name, index) => ({ id: `s${index + 1}`, name }));
-
-  function readList(key, seed) {
+  async function api(method, path, body) {
+    let response;
     try {
-      const raw = localStorage.getItem(key);
-      const value = raw ? JSON.parse(raw) : null;
-      if (Array.isArray(value)) return value;
+      response = await fetch(API + path, {
+        method,
+        headers: body === undefined ? {} : { "Content-Type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
     } catch (_) {
-      return seed();
+      throw Object.assign(new Error("Can't reach the server. Start the Flask backend (python app.py) and try again."), { status: 0 });
     }
-    return seed();
-  }
-
-  function writeList(key, value) {
-    try {
-      localStorage.setItem(key, JSON.stringify(value));
-      return true;
-    } catch (_) {
-      return false;
+    let data = null;
+    try { data = await response.json(); } catch (_) { /* no body */ }
+    if (!response.ok) {
+      throw Object.assign(new Error((data && data.error) || `Request failed (${response.status}).`), { status: response.status, field: data && data.field });
     }
+    return data;
   }
 
   const number = (value) => {
@@ -95,24 +83,12 @@
     image: String((raw && raw.image) || ""),
   });
 
-  const items = readList(KEYS.items, seedItems).map(normaliseItem);
-  const suppliers = readList(KEYS.suppliers, seedSuppliers)
-    .filter((supplier) => supplier && typeof supplier.name === "string" && supplier.name.trim())
-    .map((supplier) => ({ id: String(supplier.id || store.newId("s")), name: supplier.name.trim() }));
+  const items = [];
+  const suppliers = [];
+  let loadState = "loading"; // "loading" | "ready" | "error"
+  let loadMessage = "";
 
   const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
-
-  items.forEach((item) => {
-    if (item.supplier && !suppliers.some((supplier) => sameName(supplier.name, item.supplier))) {
-      suppliers.push({ id: store.newId("s"), name: item.supplier });
-    }
-  });
-
-  const saveItems = () => writeList(KEYS.items, items);
-  const saveSuppliers = () => writeList(KEYS.suppliers, suppliers);
-
-  saveItems();
-  saveSuppliers();
 
   const state = { query: "", supplier: "all", stock: "all", page: 1, size: 10 };
 
@@ -282,9 +258,13 @@
     if (slice.length) {
       rows.innerHTML = slice.map(rowHtml).join("");
     } else {
-      const text = items.length
-        ? "No items match the current search or filters."
-        : "No inventory items yet. Use Add Item to create one.";
+      const text = loadState === "loading"
+        ? "Loading inventory…"
+        : loadState === "error"
+          ? loadMessage
+          : items.length
+            ? "No items match the current search or filters."
+            : "No inventory items yet. Use Add Item to create one.";
       rows.innerHTML = `<tr><td class="empty" colspan="11">${escapeHtml(text)}</td></tr>`;
     }
 
@@ -399,21 +379,22 @@
     if (first) first.focus();
   }
 
-  function moveItem(id, direction) {
+  async function moveItem(id, direction) {
     const list = visible();
     const at = list.findIndex((item) => item.id === id);
     const neighbour = list[at + direction];
     if (at < 0 || !neighbour) return;
 
+    try {
+      await api("POST", "/api/items/swap", { a: Number(id), b: Number(neighbour.id) });
+    } catch (err) {
+      toast(`Couldn't save the new order. ${err.message}`);
+      return;
+    }
+
     const from = items.indexOf(list[at]);
     const to = items.indexOf(neighbour);
     [items[from], items[to]] = [items[to], items[from]];
-
-    if (!saveItems()) {
-      [items[from], items[to]] = [items[to], items[from]];
-      toast("Couldn't save the new order. Browser storage is unavailable or full.");
-      return;
-    }
 
     const moved = findItem(id);
     const position = visible().indexOf(moved);
@@ -519,20 +500,23 @@
     deleteDialog.showModal();
   }
 
-  $("#confirm-delete").addEventListener("click", () => {
+  $("#confirm-delete").addEventListener("click", async () => {
     const item = findItem(pendingDelete);
     pendingDelete = null;
     deleteDialog.close();
     if (!item) return;
 
-    const at = items.indexOf(item);
-    items.splice(at, 1);
-    if (!saveItems()) {
-      items.splice(at, 0, item);
-      toast("Couldn't delete the item. Browser storage is unavailable.");
-      return;
+    try {
+      await api("DELETE", `/api/items/${encodeURIComponent(item.id)}`);
+    } catch (err) {
+      if (err.status !== 404) {
+        toast(`Couldn't delete the item. ${err.message}`);
+        return;
+      }
     }
 
+    const at = items.indexOf(item);
+    if (at >= 0) items.splice(at, 1);
     store.addLog({ activity: "Deleted Item Inventory", module: "Inventory", detail: `Deleted ${item.name} (${item.sku}).` });
     renderAll();
     toast(`${item.name} was deleted.`);
@@ -766,7 +750,7 @@
     return values;
   }
 
-  itemForm.addEventListener("submit", (event) => {
+  itemForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (savingItem) return;
     const values = validateItem();
@@ -777,30 +761,35 @@
     itemMessage.hidden = true;
 
     const editing = editingId ? findItem(editingId) : null;
-    let ok;
+    const payload = { ...values, image: pendingImage || suggestImage(values.name, values.category) };
     let record;
 
-    if (editing) {
-      const snapshot = { ...editing };
-      Object.assign(editing, values, { image: pendingImage || suggestImage(values.name, values.category) });
-      record = editing;
-      ok = saveItems();
-      if (!ok) Object.assign(editing, snapshot);
-    } else {
-      record = { id: store.newId("i"), ...values, image: pendingImage || suggestImage(values.name, values.category) };
-      items.push(record);
-      ok = saveItems();
-      if (!ok) items.pop();
+    try {
+      const saved = normaliseItem(editing
+        ? await api("PUT", `/api/items/${encodeURIComponent(editing.id)}`, payload)
+        : await api("POST", "/api/items", payload));
+      if (editing) {
+        Object.assign(editing, saved);
+        record = editing;
+      } else {
+        items.push(saved);
+        record = saved;
+      }
+    } catch (err) {
+      savingItem = false;
+      $("#item-save").disabled = false;
+      if (err.field && fields[err.field]) {
+        fieldError(fields[err.field], err.message);
+        fields[err.field].focus();
+      } else {
+        itemMessage.textContent = err.message;
+        itemMessage.hidden = false;
+      }
+      return;
     }
 
     savingItem = false;
     $("#item-save").disabled = false;
-
-    if (!ok) {
-      itemMessage.textContent = "Couldn't save the item. Browser storage is unavailable or full. Try a smaller image.";
-      itemMessage.hidden = false;
-      return;
-    }
 
     store.addLog({
       activity: editing ? "Edited Item Inventory" : "Added Item Inventory",
@@ -840,7 +829,7 @@
 
   supplierInput.addEventListener("input", () => fieldError(supplierInput, ""));
 
-  supplierForm.addEventListener("submit", (event) => {
+  supplierForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (savingSupplier) return;
 
@@ -859,25 +848,26 @@
     savingSupplier = true;
     $("#supplier-save").disabled = true;
 
-    const record = { id: store.newId("s"), name };
-    suppliers.push(record);
-    const ok = saveSuppliers();
+    let record;
+    try {
+      record = await api("POST", "/api/suppliers", { name });
+    } catch (err) {
+      savingSupplier = false;
+      $("#supplier-save").disabled = false;
+      fieldError(supplierInput, err.message);
+      return;
+    }
 
     savingSupplier = false;
     $("#supplier-save").disabled = false;
 
-    if (!ok) {
-      suppliers.pop();
-      fieldError(supplierInput, "Couldn't save the supplier. Browser storage is unavailable or full.");
-      return;
-    }
-
+    suppliers.push({ id: String(record.id), name: record.name });
     renderSupplierControls();
-    fields.supplier.value = name;
-    supplierBefore = name;
+    fields.supplier.value = record.name;
+    supplierBefore = record.name;
     fieldError(fields.supplier, "");
     supplierDialog.close();
-    toast(`${name} was added as a supplier.`);
+    toast(`${record.name} was added as a supplier.`);
   });
 
   [itemDialog, supplierDialog].forEach((dialog) => {
@@ -890,6 +880,24 @@
     el.innerHTML = glyph(el.dataset.glyph, el.closest(".reorder-menu") ? 14 : el.closest(".modal") ? 16 : 20);
   });
 
+  async function loadInventory() {
+    loadState = "loading";
+    renderAll();
+    try {
+      const data = await api("GET", "/api/inventory");
+      items.splice(0, items.length, ...data.items.map(normaliseItem));
+      suppliers.splice(0, suppliers.length, ...data.suppliers.map((s) => ({ id: String(s.id), name: s.name })));
+      loadState = "ready";
+    } catch (err) {
+      items.splice(0, items.length);
+      loadState = "error";
+      loadMessage = err.message;
+      toast(err.message);
+    }
+    renderSupplierControls();
+    renderAll();
+  }
+
   renderSupplierControls();
-  renderAll();
+  loadInventory();
 })();
