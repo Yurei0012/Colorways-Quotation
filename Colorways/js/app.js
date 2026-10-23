@@ -93,14 +93,8 @@
 
   const access = (...on) => Object.fromEntries(ACCESS.map(({ key }) => [key, on.includes(key)]));
 
-  // Sample data — replace with real records from your backend.
-  const seedEmployees = () => [
-    { id: "e1", name: "Sir Brame", email: "Sirbrame@gmail.com", password: "sample-pass-1", access: access("quotation", "saved", "settings", "clients", "inventory") },
-    { id: "e2", name: "Maria Santos", email: "maria.santos@example.com", password: "sample-pass-2", access: access("quotation", "saved", "settings", "clients") },
-    { id: "e3", name: "Juan Dela Cruz", email: "juan.delacruz@example.com", password: "sample-pass-3", access: access("quotation", "saved", "settings", "inventory") },
-    { id: "e4", name: "Ana Reyes", email: "ana.reyes@example.com", password: "sample-pass-4", access: access("quotation", "saved", "settings", "clients", "inventory") },
-    { id: "e5", name: "Paolo Lim", email: "paolo.lim@example.com", password: "sample-pass-5", access: access("quotation", "saved", "settings") },
-  ];
+  // User accounts are fetched from the Flask API; never seed credentials in browser storage.
+  const seedEmployees = () => [];
 
   const seedLogs = () => [
     { id: "l1", employee: "Sir Brame", at: "2026-10-16T02:01:08+08:00", activity: "Quotation Created", module: "Quotations", detail: "Created a new quotation." },
@@ -134,19 +128,12 @@
     try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* in-memory only */ }
   }
 
-  const employees = load(KEYS.employees, seedEmployees);
+  const employees = [];
   const logs = load(KEYS.logs, seedLogs);
   const clients = load(KEYS.clients, seedClients);
   const archives = load(KEYS.archives, () => []); // copies of deleted records (Archives page)
 
-  // Give every saved employee a full set of access flags. Records from before Quotation, Saved
-  // Quotations and Settings could be switched off keep them on (they had them); anything the admin
-  // already ticked or unticked is kept exactly as it was.
-  employees.forEach((employee) => {
-    employee.access = window.ColorwaysAuth.normaliseAccess(employee && employee.access);
-  });
-
-  persist(KEYS.employees, employees);
+  // Account access lives in MySQL. Only non-account demo data remains browser-local.
   persist(KEYS.logs, logs);
   persist(KEYS.clients, clients);
   persist(KEYS.archives, archives);
@@ -233,14 +220,14 @@
         <div class="sidebar__bar rainbow" aria-hidden="true"></div>
       </div>`;
 
-    host.addEventListener("click", (event) => {
+    host.addEventListener("click", async (event) => {
       const soon = event.target.closest("[data-soon]");
       if (soon) {
         toast(`${soon.dataset.soon} isn't part of this prototype yet.`);
         return;
       }
       if (event.target.closest("[data-logout]")) {
-        window.ColorwaysAuth.signOut();
+        await window.ColorwaysAuth.signOut();
         window.location.href = "index.html";
       }
     });

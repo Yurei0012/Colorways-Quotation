@@ -1,22 +1,398 @@
-from flask import Flask, jsonify
+import json
+import os
+import re
+import secrets
+import uuid
+from pathlib import Path
+
+import click
+import pymysql
+from dotenv import load_dotenv
+from flask import Flask, g, jsonify, redirect, request, send_from_directory, session
+from pymysql.cursors import DictCursor
+from pymysql.err import IntegrityError
+from werkzeug.security import check_password_hash, generate_password_hash
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+HTML_DIR = BASE_DIR / "html"
+DATABASE_SCHEMA = BASE_DIR / "database" / "colorways-database.sql"
+load_dotenv(Path(__file__).with_name(".env"))
+
+DB_NAME = os.getenv("MYSQL_DATABASE", "colorways_quotation")
+DB_HOST = os.getenv("MYSQL_HOST", "127.0.0.1")
+DB_PORT = int(os.getenv("MYSQL_PORT", "3306"))
+DB_USER = os.getenv("MYSQL_USER", "root")
+DB_PASSWORD = os.getenv("MYSQL_PASSWORD", "")
+ACCESS_KEYS = ("quotation", "inventory", "saved", "clients", "settings")
+WORKSPACE_PAGES = {
+    "quotation": "quotation.html",
+    "inventory": "inventory.html",
+    "clients": "clients.html",
+    "saved": "savedquotations.html",
+    "settings": "settings.html",
+}
+ADMIN_PAGES = {"employees.html", "register.html", "log.html", "archives.html"}
+PUBLIC_PAGES = {"index.html", "forgot-password.html", "vibe.html"}
+
+if not re.fullmatch(r"[A-Za-z0-9_]+", DB_NAME):
+    raise RuntimeError("MYSQL_DATABASE must contain only letters, numbers, or underscores.")
 
 app = Flask(__name__)
+app.secret_key = os.getenv("FLASK_SECRET_KEY") or secrets.token_hex(32)
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=os.getenv("COOKIE_SECURE", "false").lower() == "true",
+    PERMANENT_SESSION_LIFETIME=60 * 60 * 12,
+)
+app.config["DB_READY"] = False
 
 
-@app.route("/")
-def home():
-    return jsonify({
-        "message": "Colorways backend is running!"
-    })
+def connect(database=True):
+    options = {
+        "host": DB_HOST,
+        "port": DB_PORT,
+        "user": DB_USER,
+        "password": DB_PASSWORD,
+        "charset": "utf8mb4",
+        "cursorclass": DictCursor,
+        "connect_timeout": 5,
+        "autocommit": False,
+    }
+    if database:
+        options["database"] = DB_NAME
+    return pymysql.connect(**options)
 
 
-@app.route("/api/test")
-def test():
-    return jsonify({
-        "status": "success",
-        "message": "Flask API is working!"
-    })
+def init_database():
+    server = connect(database=False)
+    try:
+        with server.cursor() as cursor:
+            cursor.execute(
+                f"CREATE DATABASE IF NOT EXISTS `{DB_NAME}` "
+                "CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+            )
+        server.commit()
+    finally:
+        server.close()
+
+    database = connect()
+    try:
+        with database.cursor() as cursor:
+            cursor.execute(DATABASE_SCHEMA.read_text(encoding="utf-8").strip())
+        database.commit()
+    finally:
+        database.close()
+    app.config["DB_READY"] = True
+
+
+def normalized_access(raw):
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (TypeError, json.JSONDecodeError):
+            raw = {}
+    raw = raw if isinstance(raw, dict) else {}
+    return {key: raw.get(key) is True for key in ACCESS_KEYS}
+
+
+def public_user(row):
+    access = normalized_access(row.get("access"))
+    if row["role"] == "admin":
+        access = {key: True for key in ACCESS_KEYS}
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "email": row["email"],
+        "role": row["role"],
+        "access": access,
+    }
+
+
+def find_user_by_id(user_id):
+    if not user_id:
+        return None
+    connection = connect()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT * FROM users WHERE id = %s", (user_id,))
+            return cursor.fetchone()
+    finally:
+        connection.close()
+
+
+def current_user():
+    if "current_user" not in g:
+        g.current_user = find_user_by_id(session.get("user_id"))
+    return g.current_user
+
+
+def error(message, status):
+    return jsonify({"error": message}), status
+
+
+def landing_page(user):
+    if user["role"] == "admin":
+        return "employees.html"
+    access = normalized_access(user.get("access"))
+    for key in ACCESS_KEYS:
+        if access.get(key):
+            return WORKSPACE_PAGES[key]
+    return "index.html"
+
+
+@app.before_request
+def prepare_database():
+    if not app.config["DB_READY"]:
+        try:
+            init_database()
+        except Exception:
+            app.logger.exception("Database initialization failed")
+            return error("Database is unavailable. Check the backend .env settings.", 503)
+
+
+@app.get("/")
+def root():
+    return redirect("/index.html")
+
+
+@app.post("/api/auth/login")
+def login():
+    data = request.get_json(silent=True) or {}
+    email = str(data.get("account", "")).strip().lower()
+    password = data.get("password", "")
+    if not email or not isinstance(password, str) or not password:
+        return error("Enter your email and password.", 400)
+
+    connection = connect()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT * FROM users WHERE email = %s", (email,))
+            row = cursor.fetchone()
+    finally:
+        connection.close()
+
+    if not row or not check_password_hash(row["password_hash"], password):
+        return error("Incorrect account or password.", 401)
+    user = public_user(row)
+    if user["role"] == "employee" and not any(user["access"].values()):
+        return error("Your account is restricted to all access. Please contact an administrator.", 403)
+    session.clear()
+    session["user_id"] = row["id"]
+    session.permanent = data.get("rememberMe") is True
+    return jsonify({"user": user, "home": landing_page(user)})
+
+
+@app.get("/api/auth/session")
+def auth_session():
+    user = current_user()
+    if not user:
+        return error("Not signed in.", 401)
+    return jsonify({"user": public_user(user), "home": landing_page(user)})
+
+
+@app.post("/api/auth/logout")
+def logout():
+    session.clear()
+    return jsonify({"ok": True})
+
+
+@app.patch("/api/auth/profile")
+def update_profile():
+    user = current_user()
+    if not user:
+        return error("Sign in again to update your profile.", 401)
+    data = request.get_json(silent=True) or {}
+    name = str(data.get("name", "")).strip()
+    email = str(data.get("email", "")).strip().lower()
+    if not name:
+        return error("Enter your name.", 400)
+    if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
+        return error("Enter a valid email address.", 400)
+    connection = connect()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE users SET name=%s, email=%s WHERE id=%s", (name, email, user["id"]))
+        connection.commit()
+    except IntegrityError:
+        connection.rollback()
+        return error("That email already has an account.", 409)
+    finally:
+        connection.close()
+    updated = find_user_by_id(user["id"])
+    return jsonify({"user": public_user(updated)})
+
+
+@app.post("/api/auth/password")
+def update_password():
+    user = current_user()
+    if not user:
+        return error("Sign in again to change your password.", 401)
+    data = request.get_json(silent=True) or {}
+    old_password = data.get("currentPassword", "")
+    new_password = data.get("newPassword", "")
+    if not isinstance(old_password, str) or not check_password_hash(user["password_hash"], old_password):
+        return error("That isn't your current password.", 400)
+    if not isinstance(new_password, str) or len(new_password) < 8:
+        return error("Use a password of at least 8 characters.", 400)
+    connection = connect()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE users SET password_hash=%s WHERE id=%s",
+                (generate_password_hash(new_password), user["id"]),
+            )
+        connection.commit()
+    finally:
+        connection.close()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/employees", methods=["GET", "POST"])
+def employees():
+    admin = current_user()
+    if not admin or admin["role"] != "admin":
+        return error("Administrator access required.", 403)
+
+    if request.method == "GET":
+        connection = connect()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT id, name, email, role, access FROM users WHERE role='employee' ORDER BY name")
+                rows = cursor.fetchall()
+        finally:
+            connection.close()
+        return jsonify({"employees": [public_user(row) | {"passwordSet": True} for row in rows]})
+
+    data = request.get_json(silent=True) or {}
+    name = str(data.get("name", "")).strip()
+    email = str(data.get("email", "")).strip().lower()
+    password = data.get("password", "")
+    access = normalized_access(data.get("access"))
+    if not name:
+        return error("Enter the employee's name.", 400)
+    if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
+        return error("Enter a valid email address.", 400)
+    if not isinstance(password, str) or len(password) < 8:
+        return error("Use a password of at least 8 characters.", 400)
+
+    user_id = str(uuid.uuid4())
+    connection = connect()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO users (id, name, email, password_hash, role, access) VALUES (%s,%s,%s,%s,'employee',%s)",
+                (user_id, name, email, generate_password_hash(password), json.dumps(access)),
+            )
+        connection.commit()
+    except IntegrityError:
+        connection.rollback()
+        return error("That email already has an account.", 409)
+    finally:
+        connection.close()
+    return jsonify({"employee": {"id": user_id, "name": name, "email": email, "role": "employee", "access": access, "passwordSet": True}}), 201
+
+
+@app.patch("/api/employees/<user_id>/access")
+def update_employee_access(user_id):
+    admin = current_user()
+    if not admin or admin["role"] != "admin":
+        return error("Administrator access required.", 403)
+    access = normalized_access((request.get_json(silent=True) or {}).get("access"))
+    connection = connect()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE users SET access=%s WHERE id=%s AND role='employee'", (json.dumps(access), user_id))
+            if cursor.rowcount != 1:
+                connection.rollback()
+                return error("Employee not found.", 404)
+        connection.commit()
+    finally:
+        connection.close()
+    return jsonify({"access": access})
+
+
+@app.delete("/api/employees/<user_id>")
+def delete_employee(user_id):
+    admin = current_user()
+    if not admin or admin["role"] != "admin":
+        return error("Administrator access required.", 403)
+    connection = connect()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("DELETE FROM users WHERE id=%s AND role='employee'", (user_id,))
+            deleted = cursor.rowcount
+        connection.commit()
+    finally:
+        connection.close()
+    if not deleted:
+        return error("Employee not found.", 404)
+    return jsonify({"ok": True})
+
+
+@app.cli.command("create-admin")
+def create_admin():
+    """Create an administrator without putting credentials in source code."""
+    init_database()
+    name = click.prompt("Administrator name").strip()
+    email = click.prompt("Administrator email").strip().lower()
+    if not name or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
+        raise click.ClickException("Enter a name and a valid email address.")
+    password = click.prompt("Administrator password", hide_input=True, confirmation_prompt=True)
+    if len(password) < 12:
+        raise click.ClickException("Use at least 12 characters for the administrator password.")
+    user_id = str(uuid.uuid4())
+    connection = connect()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO users (id,name,email,password_hash,role,access) VALUES (%s,%s,%s,%s,'admin',%s)",
+                (user_id, name, email, generate_password_hash(password), json.dumps({key: True for key in ACCESS_KEYS})),
+            )
+        connection.commit()
+    except IntegrityError:
+        connection.rollback()
+        raise click.ClickException("That email already has an account.")
+    finally:
+        connection.close()
+    click.echo("Administrator created.")
+
+
+def serve_frontend(path):
+    page_path = HTML_DIR / path
+    is_page = Path(path).suffix.lower() == ".html"
+    if is_page and not page_path.is_file():
+        return error("Page not found.", 404)
+
+    if is_page and path not in PUBLIC_PAGES:
+        user = current_user()
+        if not user:
+            return redirect("/index.html")
+        if path in ADMIN_PAGES and user["role"] != "admin":
+            return redirect("/" + landing_page(user))
+        required_access = next((key for key, page in WORKSPACE_PAGES.items() if page == path), None)
+        if required_access and user["role"] != "admin":
+            if not normalized_access(user.get("access")).get(required_access):
+                return redirect("/" + landing_page(user))
+
+    if is_page:
+        response = send_from_directory(HTML_DIR, path)
+        response.direct_passthrough = False
+        user = current_user() if session.get("user_id") else None
+        payload = json.dumps(public_user(user) if user else None).replace("</", "<\\/")
+        html = response.get_data(as_text=True)
+        html = html.replace("<head>", f"<head>\n  <script>window.__COLORWAYS_USER__={payload};</script>", 1)
+        response.set_data(html)
+        return response
+    return send_from_directory(BASE_DIR, path)
+
+
+@app.get("/<path:path>")
+def frontend(path):
+    if path.startswith("api/"):
+        return error("API endpoint not found.", 404)
+    return serve_frontend(path)
 
 
 if __name__ == "__main__":
-    app.run(debug=True, port=5000)
+    app.run(host="127.0.0.1", port=5000, debug=False)

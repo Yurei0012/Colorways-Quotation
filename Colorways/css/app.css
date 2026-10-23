@@ -104,6 +104,20 @@ body.app { background: var(--white); }
   flex-direction: column;
   min-height: 100vh;
   margin-left: var(--sidebar-collapsed);
+  transition: margin-left 0.22s ease;
+}
+
+@media (min-width: 901px) {
+  body[data-page="settings"] .sidebar:hover ~ .shell,
+  body[data-page="settings"] .sidebar:has(:focus-visible) ~ .shell,
+  body[data-page="saved"] .sidebar:hover ~ .shell,
+  body[data-page="saved"] .sidebar:has(:focus-visible) ~ .shell,
+  body[data-page="clients"] .sidebar:hover ~ .shell,
+  body[data-page="clients"] .sidebar:has(:focus-visible) ~ .shell,
+  body[data-page="employees"] .sidebar:hover ~ .shell,
+  body[data-page="employees"] .sidebar:has(:focus-visible) ~ .shell {
+    margin-left: var(--sidebar-expanded);
+  }
 }
 
 .topbar {

@@ -6,34 +6,22 @@
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
-  /* ---------- API stubs (replace with fetch calls) ---------- */
-
-  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  /* ---------- Server API ---------- */
 
   const api = {
-    // Prototype check lives in auth.js (administrator or a registered employee).
-    // Swap for a real request to your server. Resolves to { role } for the redirect.
-    async signIn({ account, password }) {
-      await wait(500);
-      const identity = window.ColorwaysAuth.authenticate(account, password);
-      if (!identity) throw new Error("Incorrect account or password.");
-      if (identity.restricted) {
-        // Right email and password, but an admin has left every access box unticked.
-        const restricted = new Error(window.ColorwaysAuth.RESTRICTED_MESSAGE);
-        restricted.restricted = true;
-        throw restricted;
-      }
-      if (!window.ColorwaysAuth.start(identity)) {
-        throw new Error("Your browser is blocking session storage, so sign-in can't continue.");
-      }
-      return identity;
+    async signIn({ account, password, rememberMe }) {
+      const response = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ account, password, rememberMe }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Unable to sign in. Please try again.");
+      if (!window.ColorwaysAuth.start(data.user)) throw new Error("Your account cannot access a workspace.");
+      return data.user;
     },
-    async sendCode(/* email */) {
-      await wait(500);
-    },
-    async resetPassword(/* { email, code, password } */) {
-      await wait(700);
-    },
+    async sendCode() { throw new Error("Password recovery is not connected yet."); },
+    async resetPassword() { throw new Error("Password recovery is not connected yet."); },
   };
 
   /* ---------- Helpers ---------- */
@@ -157,18 +145,24 @@
   if (loginForm) {
     const account = $("#account");
     const password = $("#password");
-    const remember = $("#remember");
+    const rememberMe = $("#remember-me");
     const message = $("#form-message");
     const submit = $("#sign-in");
-    const STORAGE_KEY = "colorways.account";
+    const rememberedAccountKey = "colorways.account";
 
     try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) {
-        account.value = saved;
-        remember.checked = true;
+      const rememberedAccount = localStorage.getItem(rememberedAccountKey);
+      if (rememberedAccount) {
+        account.value = rememberedAccount;
+        rememberMe.checked = true;
       }
-    } catch (_) { /* storage unavailable — ignore */ }
+    } catch (_) { /* storage may be unavailable */ }
+
+    rememberMe.addEventListener("change", () => {
+      if (!rememberMe.checked) {
+        try { localStorage.removeItem(rememberedAccountKey); } catch (_) { /* ignore storage errors */ }
+      }
+    });
 
     loginForm.addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -179,18 +173,16 @@
       if (!password.value) setError(password, "Please enter your password.");
       if ($("[aria-invalid='true']", loginForm)) return focusFirstInvalid(loginForm);
 
-      try {
-        if (remember.checked) localStorage.setItem(STORAGE_KEY, account.value.trim());
-        else localStorage.removeItem(STORAGE_KEY);
-      } catch (_) { /* ignore */ }
-
       let redirecting = false;
       setBusy(submit, true, "Signing in…");
       try {
-        const identity = await api.signIn({ account: account.value.trim(), password: password.value });
+        const identity = await api.signIn({ account: account.value.trim(), password: password.value, rememberMe: rememberMe.checked });
+        if (rememberMe.checked) {
+          try { localStorage.setItem(rememberedAccountKey, account.value.trim()); } catch (_) { /* ignore storage errors */ }
+        }
         showMessage(message, "Signed in. Redirecting…", "success");
         redirecting = true;
-        window.location.href = window.ColorwaysAuth.homeFor(window.ColorwaysAuth.session());
+        window.location.href = window.ColorwaysAuth.homeFor(identity);
       } catch (error) {
         showMessage(message, error.message || "Unable to sign in. Please try again.", "error");
         if (error.restricted) {

@@ -6,15 +6,12 @@
   if (!app) return; // app.js bailed out because nobody is signed in
   const { $, $$, icon, escapeHtml, toast, store, ACCESS, accessMenu } = app;
 
-  const MASK = "••••••••••••••";
-
   const tbody = $("#employee-rows");
   const search = $("#search");
   const count = $("#count");
   const deleteDialog = $("#delete-dialog");
 
   const drafts = new Map();   // employee id -> unsaved access changes
-  const revealed = new Set(); // employee ids whose password is showing
   let query = "";
   let pendingDelete = null;
 
@@ -25,7 +22,6 @@
 
   function rowHtml(emp) {
     const name = escapeHtml(emp.name);
-    const shown = revealed.has(emp.id);
     const dirty = drafts.has(emp.id);
     const access = drafts.get(emp.id) || emp.access;
 
@@ -33,12 +29,7 @@
       <tr data-id="${escapeHtml(emp.id)}">
         <td class="cell-name">${name}</td>
         <td>${escapeHtml(emp.email)}</td>
-        <td>
-          <span class="pw">
-            <span class="pw__text">${shown ? escapeHtml(emp.password) : MASK}</span>
-            <button class="icon-btn" type="button" data-action="toggle-password" aria-pressed="${shown}" aria-label="${shown ? "Hide" : "Show"} password for ${name}">${icon(shown ? "eyeOff" : "eye", 15)}</button>
-          </span>
-        </td>
+        <td><span class="pw__text">Set in database</span></td>
         <td>${accessMenu.html(access, { id: `access-${emp.id}`, owner: emp.name })}</td>
         <td>
           <div class="row-actions">
@@ -106,34 +97,36 @@
     $$('[data-action="save"], [data-action="undo"]', tr).forEach((button) => { button.disabled = !dirty; });
   });
 
-  tbody.addEventListener("click", (event) => {
+  tbody.addEventListener("click", async (event) => {
     const button = event.target.closest("[data-action]");
     if (!button || button.disabled) return;
     const emp = findEmployee(button.closest("tr").dataset.id);
     if (!emp) return;
 
     switch (button.dataset.action) {
-      case "toggle-password":
-        if (revealed.has(emp.id)) revealed.delete(emp.id);
-        else revealed.add(emp.id);
-        renderRow(emp.id, '[data-action="toggle-password"]');
-        break;
-
       case "save": {
         const draft = drafts.get(emp.id);
         if (!draft) return;
-        emp.access = { ...draft };
-        drafts.delete(emp.id);
-        store.saveEmployees();
-        store.addLog({
-          activity: "Updated Access",
-          module: "Administration",
-          detail: `Updated workspace edit access for ${emp.name}.`,
-        });
-        renderRow(emp.id);
-        toast(ACCESS.some(({ key }) => emp.access[key])
-          ? `Access updated for ${emp.name}.`
-          : `Access updated for ${emp.name}. This account is now restricted and can't sign in.`);
+        button.disabled = true;
+        try {
+          const response = await fetch(`/api/employees/${encodeURIComponent(emp.id)}/access`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ access: draft }),
+          });
+          const result = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(result.error || "Couldn't update access.");
+          emp.access = result.access;
+          drafts.delete(emp.id);
+          store.addLog({ activity: "Updated Access", module: "Administration", detail: `Updated workspace edit access for ${emp.name}.` });
+          renderRow(emp.id);
+          toast(ACCESS.some(({ key }) => emp.access[key])
+            ? `Access updated for ${emp.name}.`
+            : `Access updated for ${emp.name}. This account is now restricted and can't sign in.`);
+        } catch (error) {
+          button.disabled = false;
+          toast(error.message || "Couldn't update access.", 4500);
+        }
         break;
       }
 
@@ -150,24 +143,25 @@
     }
   });
 
-  $("#confirm-delete").addEventListener("click", () => {
+  $("#confirm-delete").addEventListener("click", async () => {
     deleteDialog.close();
     const emp = findEmployee(pendingDelete);
     pendingDelete = null;
     if (!emp) return;
 
-    store.employees.splice(store.employees.indexOf(emp), 1);
-    drafts.delete(emp.id);
-    revealed.delete(emp.id);
-    store.saveEmployees();
-    store.archive("Employee", emp);
-    store.addLog({
-      activity: "Deleted Employee",
-      module: "Administration",
-      detail: `Deleted the account for ${emp.name} (${emp.email}).`,
-    });
-    render();
-    toast(`${emp.name} was deleted.`);
+    try {
+      const response = await fetch(`/api/employees/${encodeURIComponent(emp.id)}`, { method: "DELETE" });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "Couldn't delete this account.");
+      store.employees.splice(store.employees.indexOf(emp), 1);
+      drafts.delete(emp.id);
+      store.archive("Employee", emp);
+      store.addLog({ activity: "Deleted Employee", module: "Administration", detail: `Deleted the account for ${emp.name} (${emp.email}).` });
+      render();
+      toast(`${emp.name} was deleted.`);
+    } catch (error) {
+      toast(error.message || "Couldn't delete this account.", 4500);
+    }
   });
 
   /* ---------- Search ---------- */
@@ -181,4 +175,12 @@
 
   accessMenu.bind(tbody);
   render();
+  fetch("/api/employees")
+    .then(async (response) => {
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "Couldn't load employee accounts.");
+      store.employees.splice(0, store.employees.length, ...result.employees);
+      render();
+    })
+    .catch((error) => toast(error.message || "Couldn't load employee accounts.", 4500));
 })();

@@ -80,7 +80,7 @@
   nameInput.value = profile.name;
   emailInput.value = profile.email;
 
-  personalForm.addEventListener("submit", (event) => {
+  personalForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     fieldError(nameInput, "");
     fieldError(emailInput, "");
@@ -91,8 +91,6 @@
     if (!name) fieldError(nameInput, "Enter your name.");
     if (!EMAIL_RE.test(email)) {
       fieldError(emailInput, "Enter a valid email address.");
-    } else if (auth.emailInUse(email)) {
-      fieldError(emailInput, "That email is already used by another account.");
     }
     if (focusFirstInvalid(personalForm)) return;
 
@@ -104,8 +102,10 @@
       return;
     }
 
-    if (!auth.updateProfile({ name, email })) {
-      toast("Couldn't save. Your browser may be blocking storage.", 4500);
+    const saved = await auth.updateProfile({ name, email });
+    if (!saved.ok) {
+      if (saved.error && saved.error.includes("already has an account")) fieldError(emailInput, saved.error);
+      else toast(saved.error || "Couldn't save your profile.", 4500);
       return;
     }
 
@@ -127,12 +127,11 @@
   const newPassword = $("#new-password");
   const confirmPassword = $("#confirm-password");
 
-  passwordForm.addEventListener("submit", (event) => {
+  passwordForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     [currentPassword, newPassword, confirmPassword].forEach((input) => fieldError(input, ""));
 
     if (!currentPassword.value) fieldError(currentPassword, "Enter your current password.");
-    else if (!auth.checkPassword(currentPassword.value)) fieldError(currentPassword, "That isn't your current password.");
 
     if (newPassword.value.length < 8) fieldError(newPassword, "Use at least 8 characters.");
     else if (newPassword.value === currentPassword.value) fieldError(newPassword, "Choose a different password from the current one.");
@@ -141,8 +140,9 @@
 
     if (focusFirstInvalid(passwordForm)) return;
 
-    if (!auth.setPassword(newPassword.value)) {
-      toast("Couldn't save. Your browser may be blocking storage.", 4500);
+    const changed = await auth.changePassword(currentPassword.value, newPassword.value);
+    if (!changed.ok) {
+      fieldError(currentPassword, changed.error || "That isn't your current password.");
       return;
     }
 
