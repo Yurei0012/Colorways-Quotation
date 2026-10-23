@@ -1,5 +1,7 @@
-(() => {
+(async () => {
   "use strict";
+
+  if (!(await window.ColorwaysBackend.ready)) return;
 
   const app = window.Colorways;
   if (!app) return;
@@ -35,18 +37,7 @@
     return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${GLYPHS[name]}</svg>`;
   };
 
-  const seedItems = () => [
-    { id: "i1", name: "A4 Bondpaper 70gsm", brand: "Double A", sku: "INV-001", category: "Paper", supplier: "Shopee", stock: 24, uom: "ream", supplierPrice: 180, retailPrice: 198, wholesalePrice: 189, specialPrice: 183.6, image: `${IMAGE_DIR}bond-paper.svg` },
-    { id: "i2", name: "G2 Gel Pen 0.7mm Black", brand: "Pilot", sku: "INV-002", category: "Writing", supplier: "Shopee", stock: 18, uom: "box", supplierPrice: 72, retailPrice: 79.2, wholesalePrice: 75.6, specialPrice: 73.44, image: `${IMAGE_DIR}gel-pen.svg` },
-    { id: "i3", name: "Brother Label Tape TZe-231", brand: "Brother", sku: "INV-003", category: "Labels & Tape", supplier: "Lazada", stock: 0, uom: "pc", supplierPrice: 389, retailPrice: 427.9, wholesalePrice: 408.45, specialPrice: 396.78, image: `${IMAGE_DIR}label-tape.svg` },
-    { id: "i4", name: "Mongol #2 Pencil (Box of 12)", brand: "Faber-Castell", sku: "INV-004", category: "Writing", supplier: "Local Supplier", stock: 5, uom: "box", supplierPrice: 96, retailPrice: 105.6, wholesalePrice: 100.8, specialPrice: 97.92, image: `${IMAGE_DIR}pencils.svg` },
-    { id: "i5", name: "Epson 003 Ink Black 65ml", brand: "Epson", sku: "INV-005", category: "Ink & Toner", supplier: "Shopee", stock: 7, uom: "pc", supplierPrice: 285, retailPrice: 313.5, wholesalePrice: 299.25, specialPrice: 290.7, image: `${IMAGE_DIR}ink-bottle.svg` },
-    { id: "i6", name: "Manila Folder Long (100s)", brand: "Best Buy", sku: "INV-006", category: "Filing", supplier: "NBS Wholesale", stock: 32, uom: "pack", supplierPrice: 215, retailPrice: 236.5, wholesalePrice: 225.75, specialPrice: 219.3, image: `${IMAGE_DIR}folder.svg` },
-    { id: "i7", name: "Stapler No. 35", brand: "Max", sku: "INV-007", category: "Office Supplies", supplier: "Shopee", stock: 12, uom: "pc", supplierPrice: 145, retailPrice: 159.5, wholesalePrice: 152.25, specialPrice: 147.9, image: `${IMAGE_DIR}stapler.svg` },
-    { id: "i8", name: "Packaging Tape 48mm", brand: "Scotch", sku: "INV-009", category: "Labels & Tape", supplier: "Lazada", stock: 40, uom: "roll", supplierPrice: 38.5, retailPrice: 42.35, wholesalePrice: 40.43, specialPrice: 39.27, image: `${IMAGE_DIR}packaging-tape.svg` },
-  ];
-
-  const seedSuppliers = () => ["Shopee", "Lazada", "Local Supplier", "NBS Wholesale"].map((name, index) => ({ id: `s${index + 1}`, name }));
+  const seedSuppliers = () => [];
 
   function readList(key, seed) {
     try {
@@ -95,7 +86,7 @@
     image: String((raw && raw.image) || ""),
   });
 
-  const items = readList(KEYS.items, seedItems).map(normaliseItem);
+  const items = readList(KEYS.items, () => []).map(normaliseItem);
   const suppliers = readList(KEYS.suppliers, seedSuppliers)
     .filter((supplier) => supplier && typeof supplier.name === "string" && supplier.name.trim())
     .map((supplier) => ({ id: String(supplier.id || store.newId("s")), name: supplier.name.trim() }));

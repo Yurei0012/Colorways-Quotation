@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en" data-protected data-role="admin">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Archive · Colorways</title>
+  <script src="../js/theme.js"></script>
+  <script src="../js/auth.js"></script>
+  <script src="../js/backend.js" defer></script>
+  <link rel="stylesheet" href="../css/styles.css">
+  <link rel="stylesheet" href="../css/app.css">
+</head>
+<body class="app page-archive" data-page="archive">
+  <aside class="sidebar" id="sidebar" aria-label="Main"></aside>
+  <div class="shell">
+    <header class="topbar">
+      <div class="crumbs"><span>Administration</span><span>/</span><strong>Archive</strong></div>
+      <div class="user">
+        <span class="avatar" data-user-initial aria-hidden="true"></span>
+        <span data-user-email></span>
+        <span class="badge"><span data-icon="shield" data-size="11"></span>Admin only</span>
+      </div>
+    </header>
+    <main class="content">
+      <div class="page-head">
+        <div class="page-title">
+          <h1>Archive</h1>
+          <p>Deleted records stay here until restored or permanently deleted.</p>
+        </div>
+        <span class="count" id="archive-count" aria-live="polite"></span>
+      </div>
+      <div class="table-wrap">
+        <table class="data">
+          <thead>
+            <tr><th scope="col">Type</th><th scope="col">Record</th><th scope="col">Deleted</th><th scope="col">Actions</th></tr>
+          </thead>
+          <tbody id="archive-rows"><tr><td class="empty" colspan="4">Loading archive…</td></tr></tbody>
+        </table>
+      </div>
+    </main>
+  </div>
+  <script src="../js/app.js" defer></script>
+  <script src="../js/archive.js" defer></script>
+</body>
+</html>

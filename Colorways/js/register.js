@@ -1,6 +1,8 @@
 /* Register page — adds an employee, then returns to the Employees list. */
-(() => {
+(async () => {
   "use strict";
+
+  if (!(await window.ColorwaysBackend.ready)) return;
 
   const app = window.Colorways;
   if (!app) return; // app.js bailed out because nobody is signed in
@@ -57,7 +59,7 @@
     if (event.target.matches("[aria-invalid]")) fieldError(event.target, "");
   });
 
-  form.addEventListener("submit", (event) => {
+  form.addEventListener("submit", async (event) => {
     event.preventDefault();
     [email, name, password, confirmPassword].forEach((input) => fieldError(input, ""));
     message.hidden = true;
@@ -100,7 +102,15 @@
       detail: `Created an account for ${nameValue} (${emailValue}).`,
     });
 
-    submit.disabled = true; // guard against a double submit while we navigate
+    submit.disabled = true;
+    try {
+      await window.ColorwaysBackend.flush();
+    } catch (error) {
+      submit.disabled = false;
+      message.textContent = error.message || "The employee could not be saved to the database.";
+      message.hidden = false;
+      return;
+    }
     flash(restricted
       ? `${nameValue} was added, but no access was selected, so the account is restricted.`
       : `${nameValue} was added.`);

@@ -1,6 +1,8 @@
 /* Saved Quotations — searchable list, status editing, and document preview. */
-(() => {
+(async () => {
   "use strict";
+
+  if (!(await window.ColorwaysBackend.ready)) return;
 
   const app = window.Colorways;
   if (!app) return;
@@ -118,29 +120,26 @@
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw === null) {
-        const seeded = makeSamples();
+        const seeded = [];
         localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
         return seeded;
       }
       const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed)) return makeSamples();
+      if (!Array.isArray(parsed)) return [];
       let records = parsed;
 
       let sampleDataUpdated = false;
       records = records.map((record) => {
         if (!record || typeof record !== "object") return record;
         const quotationNo = storedQuotationNumber(record);
-        const creator = CREATOR_BY_QUOTATION_NO[quotationNo];
         const items = SAMPLE_ORDERS[quotationNo];
         const expectedTotal = items ? quotationItemsTotal(items) : null;
-        const creatorNeedsUpdate = Boolean(creator && record.createdBy !== creator);
         const itemsNeedUpdate = Boolean(items && JSON.stringify(record.items) !== JSON.stringify(items));
         const totalNeedsUpdate = Boolean(items && Number(record.total ?? record.totalAmount) !== expectedTotal);
-        if (!creatorNeedsUpdate && !itemsNeedUpdate && !totalNeedsUpdate) return record;
+        if (!itemsNeedUpdate && !totalNeedsUpdate) return record;
         sampleDataUpdated = true;
         return {
           ...record,
-          ...(creator ? { createdBy: creator } : {}),
           ...(items ? { items: items.map((item) => ({ ...item })), total: expectedTotal } : {}),
         };
       });
@@ -152,7 +151,7 @@
       }
       return validRecords.map((record, index) => normaliseQuotation(record, index)).filter(Boolean);
     } catch (_) {
-      return makeSamples();
+      return [];
     }
   }
 

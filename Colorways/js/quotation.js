@@ -1,6 +1,8 @@
 /* Quotation workspace — catalogue, client selection, reusable presets and local quotation saving. */
-(() => {
+(async () => {
   "use strict";
+
+  if (!(await window.ColorwaysBackend.ready)) return;
 
   const app = window.Colorways;
   if (!app) return;
@@ -11,16 +13,7 @@
   const CLIENTS_KEY = "colorways.clients.v2";
   const PRESETS_KEY = "colorways.quotation.presets";
   const IMAGE_DIR = "../Images/inventory/";
-  const fallbackItems = [
-    { id: "i1", name: "A4 Bondpaper 70gsm", brand: "Double A", sku: "INV-001", category: "Paper", stock: 24, uom: "ream", retailPrice: 198, wholesalePrice: 189, image: `${IMAGE_DIR}bond-paper.svg` },
-    { id: "i2", name: "G2 Gel Pen 0.7mm Black", brand: "Pilot", sku: "INV-002", category: "Writing", stock: 18, uom: "box", retailPrice: 79.2, wholesalePrice: 75.6, image: `${IMAGE_DIR}gel-pen.svg` },
-    { id: "i3", name: "Brother Label Tape TZe-231", brand: "Brother", sku: "INV-003", category: "Labels & Tape", stock: 0, uom: "pc", retailPrice: 427.9, wholesalePrice: 408.45, image: `${IMAGE_DIR}label-tape.svg` },
-    { id: "i4", name: "Mongol #2 Pencil (Box of 12)", brand: "Faber-Castell", sku: "INV-004", category: "Writing", stock: 5, uom: "box", retailPrice: 105.6, wholesalePrice: 100.8, image: `${IMAGE_DIR}pencils.svg` },
-    { id: "i5", name: "Epson 003 Ink Black 65ml", brand: "Epson", sku: "INV-005", category: "Ink & Toner", stock: 7, uom: "pc", retailPrice: 313.5, wholesalePrice: 299.25, image: `${IMAGE_DIR}ink-bottle.svg` },
-    { id: "i6", name: "Manila Folder Long (100s)", brand: "Best Buy", sku: "INV-006", category: "Filing", stock: 32, uom: "pack", retailPrice: 236.5, wholesalePrice: 225.75, image: `${IMAGE_DIR}folder.svg` },
-    { id: "i7", name: "Stapler No. 35", brand: "Max", sku: "INV-007", category: "Office Supplies", stock: 12, uom: "pc", retailPrice: 159.5, wholesalePrice: 152.25, image: `${IMAGE_DIR}stapler.svg` },
-    { id: "i8", name: "Packaging Tape 48mm", brand: "Scotch", sku: "INV-009", category: "Labels & Tape", stock: 40, uom: "roll", retailPrice: 42.35, wholesalePrice: 40.43, image: `${IMAGE_DIR}packaging-tape.svg` },
-  ];
+  const fallbackItems = [];
 
   const text = (value) => String(value ?? "").trim();
   const esc = (value) => escapeHtml(text(value));

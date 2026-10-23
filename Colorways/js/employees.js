@@ -1,6 +1,8 @@
 /* Employees page — search, access editing (Save / Undo), password reveal, add, delete. */
-(() => {
+(async () => {
   "use strict";
+
+  if (!(await window.ColorwaysBackend.ready)) return;
 
   const app = window.Colorways;
   if (!app) return; // app.js bailed out because nobody is signed in

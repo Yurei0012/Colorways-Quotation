@@ -1,6 +1,8 @@
 /* Settings page — personal details, password, backups, PDF footer, dark mode. */
-(() => {
+(async () => {
   "use strict";
+
+  if (!(await window.ColorwaysBackend.ready)) return;
 
   const app = window.Colorways;
   if (!app) return; // app.js bailed out because nobody is signed in
@@ -80,7 +82,7 @@
   nameInput.value = profile.name;
   emailInput.value = profile.email;
 
-  personalForm.addEventListener("submit", (event) => {
+  personalForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     fieldError(nameInput, "");
     fieldError(emailInput, "");
@@ -104,8 +106,10 @@
       return;
     }
 
-    if (!auth.updateProfile({ name, email })) {
-      toast("Couldn't save. Your browser may be blocking storage.", 4500);
+    try {
+      await auth.updateProfile({ name, email });
+    } catch (error) {
+      toast(error.message || "Couldn't save profile.", 4500);
       return;
     }
 
@@ -127,12 +131,11 @@
   const newPassword = $("#new-password");
   const confirmPassword = $("#confirm-password");
 
-  passwordForm.addEventListener("submit", (event) => {
+  passwordForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     [currentPassword, newPassword, confirmPassword].forEach((input) => fieldError(input, ""));
 
     if (!currentPassword.value) fieldError(currentPassword, "Enter your current password.");
-    else if (!auth.checkPassword(currentPassword.value)) fieldError(currentPassword, "That isn't your current password.");
 
     if (newPassword.value.length < 8) fieldError(newPassword, "Use at least 8 characters.");
     else if (newPassword.value === currentPassword.value) fieldError(newPassword, "Choose a different password from the current one.");
@@ -141,8 +144,10 @@
 
     if (focusFirstInvalid(passwordForm)) return;
 
-    if (!auth.setPassword(newPassword.value)) {
-      toast("Couldn't save. Your browser may be blocking storage.", 4500);
+    try {
+      await auth.setPassword(currentPassword.value, newPassword.value);
+    } catch (error) {
+      fieldError(currentPassword, error.message || "Couldn't change password.");
       return;
     }
 
