@@ -47,6 +47,8 @@ class DatabaseSetupTests(unittest.TestCase):
 
         self.assertEqual(schema, [statement.strip() for statement in statements[1:]])
         self.assertIn("CREATE TABLE IF NOT EXISTS quotations", schema[1])
+        self.assertIn("CREATE TABLE IF NOT EXISTS inventory_items", schema[2])
+        self.assertIn("CREATE TABLE IF NOT EXISTS inventory_suppliers", schema[3])
         self.assertTrue(app.app.config["DB_READY"])
 
 

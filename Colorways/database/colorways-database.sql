@@ -31,3 +31,22 @@ CREATE TABLE IF NOT EXISTS quotations (
 ) ENGINE=InnoDB
   DEFAULT CHARSET=utf8mb4
   COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS inventory_items (
+  id VARCHAR(64) NOT NULL PRIMARY KEY,
+  sku VARCHAR(120) NOT NULL,
+  sort_order INT NOT NULL DEFAULT 0,
+  data JSON NOT NULL,
+  UNIQUE KEY uq_inventory_items_sku (sku),
+  KEY ix_inventory_items_order (sort_order)
+) ENGINE=InnoDB
+  DEFAULT CHARSET=utf8mb4
+  COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS inventory_suppliers (
+  id VARCHAR(64) NOT NULL PRIMARY KEY,
+  name VARCHAR(120) NOT NULL,
+  UNIQUE KEY uq_inventory_suppliers_name (name)
+) ENGINE=InnoDB
+  DEFAULT CHARSET=utf8mb4
+  COLLATE=utf8mb4_unicode_ci;

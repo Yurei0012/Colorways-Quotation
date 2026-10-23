@@ -40,7 +40,7 @@
     }
   }
 
-  const inventory = readArray(INVENTORY_KEY, fallbackItems).filter((item) => item && typeof item === "object");
+  let inventory = readArray(INVENTORY_KEY, fallbackItems).filter((item) => item && typeof item === "object");
   const selectedProductIds = new Set();
   const selectedCartIds = new Set();
   let cart = [];
@@ -756,5 +756,15 @@
   }).catch((error) => {
     console.error("Could not load quotations from the database.", error);
     toast(error.message || "Saved quotations could not be loaded from the database.", 5000);
+  });
+  window.ColorwaysInventoryApi.list().then((catalogue) => {
+    if (!catalogue.items.length) return;
+    inventory = catalogue.items.filter((item) => item && typeof item === "object");
+    initFilters();
+    renderProducts();
+    renderCart();
+  }).catch((error) => {
+    console.error("Could not load the shared inventory catalogue.", error);
+    toast(error.message || "The shared inventory catalogue could not be loaded.", 5000);
   });
 })();

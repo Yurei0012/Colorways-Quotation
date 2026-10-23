@@ -26,6 +26,19 @@
     try { await fetch("/api/auth/logout", { method: "POST" }); } catch (_) { /* the server cookie expires with the session */ }
     current = null;
   }
+  async function refreshSession() {
+    try {
+      const response = await fetch("/api/auth/session");
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.user) {
+        return { ok: false, error: data.error || "Couldn't load your account details." };
+      }
+      current = { ...data.user, access: normaliseAccess(data.user.access) };
+      return { ok: true, user: current };
+    } catch (_) {
+      return { ok: false, error: "The server couldn't be reached." };
+    }
+  }
   async function updateProfile({ name, email }) {
     try {
       const response = await fetch("/api/auth/profile", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, email }) });
@@ -47,6 +60,7 @@
     session: () => current,
     start,
     signOut,
+    refreshSession,
     homeFor,
     pageFor: (key) => PAGES[key] || "",
     profile: () => current ? { name: current.name || "", email: current.email || "" } : { name: "", email: "" },

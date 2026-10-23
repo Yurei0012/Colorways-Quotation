@@ -95,7 +95,7 @@
     image: String((raw && raw.image) || ""),
   });
 
-  const items = readList(KEYS.items, seedItems).map(normaliseItem);
+  let items = readList(KEYS.items, seedItems).map(normaliseItem);
   const suppliers = readList(KEYS.suppliers, seedSuppliers)
     .filter((supplier) => supplier && typeof supplier.name === "string" && supplier.name.trim())
     .map((supplier) => ({ id: String(supplier.id || store.newId("s")), name: supplier.name.trim() }));
@@ -109,10 +109,7 @@
   });
 
   const saveItems = () => writeList(KEYS.items, items);
-  const saveSuppliers = () => writeList(KEYS.suppliers, suppliers);
-
-  saveItems();
-  saveSuppliers();
+  let inventoryReady = false;
 
   const state = { query: "", supplier: "all", stock: "all", page: 1, size: 10 };
 
@@ -399,7 +396,8 @@
     if (first) first.focus();
   }
 
-  function moveItem(id, direction) {
+  async function moveItem(id, direction) {
+    if (!inventoryReady) return;
     const list = visible();
     const at = list.findIndex((item) => item.id === id);
     const neighbour = list[at + direction];
@@ -409,9 +407,9 @@
     const to = items.indexOf(neighbour);
     [items[from], items[to]] = [items[to], items[from]];
 
-    if (!saveItems()) {
+    if (!await saveInventory()) {
       [items[from], items[to]] = [items[to], items[from]];
-      toast("Couldn't save the new order. Browser storage is unavailable or full.");
+      renderTable();
       return;
     }
 
@@ -519,7 +517,11 @@
     deleteDialog.showModal();
   }
 
-  $("#confirm-delete").addEventListener("click", () => {
+  $("#confirm-delete").addEventListener("click", async () => {
+    if (!inventoryReady) {
+      toast("Inventory is still loading. Please try again in a moment.");
+      return;
+    }
     const item = findItem(pendingDelete);
     pendingDelete = null;
     deleteDialog.close();
@@ -527,9 +529,9 @@
 
     const at = items.indexOf(item);
     items.splice(at, 1);
-    if (!saveItems()) {
+    if (!await saveInventory()) {
       items.splice(at, 0, item);
-      toast("Couldn't delete the item. Browser storage is unavailable.");
+      renderAll();
       return;
     }
 
@@ -767,9 +769,13 @@
     return values;
   }
 
-  itemForm.addEventListener("submit", (event) => {
+  itemForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (savingItem) return;
+    if (!inventoryReady) {
+      toast("Inventory is still loading. Please try again in a moment.");
+      return;
+    }
     const values = validateItem();
     if (!values) return;
 
@@ -785,12 +791,12 @@
       const snapshot = { ...editing };
       Object.assign(editing, values, { image: pendingImage || suggestImage(values.name, values.category) });
       record = editing;
-      ok = saveItems();
+      ok = await saveInventory();
       if (!ok) Object.assign(editing, snapshot);
     } else {
       record = { id: store.newId("i"), ...values, image: pendingImage || suggestImage(values.name, values.category) };
       items.push(record);
-      ok = saveItems();
+      ok = await saveInventory();
       if (!ok) items.pop();
     }
 
@@ -798,7 +804,7 @@
     $("#item-save").disabled = false;
 
     if (!ok) {
-      itemMessage.textContent = "Couldn't save the item. Browser storage is unavailable or full. Try a smaller image.";
+      itemMessage.textContent = "Couldn't save the item to the database. Check your connection and try again.";
       itemMessage.hidden = false;
       return;
     }
@@ -841,9 +847,13 @@
 
   supplierInput.addEventListener("input", () => fieldError(supplierInput, ""));
 
-  supplierForm.addEventListener("submit", (event) => {
+  supplierForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (savingSupplier) return;
+    if (!inventoryReady) {
+      toast("Inventory is still loading. Please try again in a moment.");
+      return;
+    }
 
     const name = supplierInput.value.trim().replace(/\s+/g, " ");
     if (!name) {
@@ -862,14 +872,14 @@
 
     const record = { id: store.newId("s"), name };
     suppliers.push(record);
-    const ok = saveSuppliers();
+    const ok = await saveInventory();
 
     savingSupplier = false;
     $("#supplier-save").disabled = false;
 
     if (!ok) {
       suppliers.pop();
-      fieldError(supplierInput, "Couldn't save the supplier. Browser storage is unavailable or full.");
+      fieldError(supplierInput, "Couldn't save the supplier to the database. Check your connection and try again.");
       return;
     }
 
@@ -893,4 +903,27 @@
 
   renderSupplierControls();
   renderAll();
+
+  async function saveInventory() {
+    try {
+      await window.ColorwaysInventoryApi.save({ items, suppliers });
+      saveItems();
+      return true;
+    } catch (error) {
+      console.error("Could not save inventory to the database.", error);
+      toast(error.message || "Couldn't save inventory to the database.", 4500);
+      return false;
+    }
+  }
+
+  window.ColorwaysInventoryApi.loadForInventory({ items, suppliers }).then((inventory) => {
+    items = inventory.items.map(normaliseItem);
+    suppliers.splice(0, suppliers.length, ...inventory.suppliers);
+    inventoryReady = true;
+    renderSupplierControls();
+    renderAll();
+  }).catch((error) => {
+    console.error("Could not load inventory from the database.", error);
+    toast(error.message || "Inventory could not be loaded from the database.", 5000);
+  });
 })();

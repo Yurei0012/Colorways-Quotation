@@ -21,9 +21,6 @@
   // workspace owner's real address.
   const OWNER_EMAIL = "imabnome@gmail.com";
 
-  // Inventory remains browser-local; quotations are stored in MySQL.
-  const DATA_KEYS = { products: "colorways.inventory" };
-
   const FOOTER_KEY = "colorways.pdfFooter";
 
   const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -36,15 +33,6 @@
   function today() {
     const d = new Date();
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-  }
-
-  function readList(key) {
-    try {
-      const value = JSON.parse(localStorage.getItem(key) || "[]");
-      return Array.isArray(value) ? value : [];
-    } catch (_) {
-      return [];
-    }
   }
 
   // The footer update is administrator-only. Besides removing it from an employee's page,
@@ -75,9 +63,14 @@
   const nameInput = $("#name");
   const emailInput = $("#email");
 
-  const profile = auth.profile();
-  nameInput.value = profile.name;
-  emailInput.value = profile.email;
+  auth.refreshSession().then((result) => {
+    if (!result.ok) {
+      toast(result.error || "Couldn't load your personal details.", 4500);
+      return;
+    }
+    nameInput.value = result.user.name || "";
+    emailInput.value = result.user.email || "";
+  });
 
   personalForm.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -174,6 +167,7 @@
 
   $("#download-backup").addEventListener("click", async () => {
     let quotations = [];
+    let products = [];
     const user = auth.session();
     if (user && (user.role === "admin" || user.access?.quotation || user.access?.saved)) {
       try {
@@ -184,7 +178,15 @@
         return;
       }
     }
-    const products = readList(DATA_KEYS.products);
+    if (user && (user.role === "admin" || user.access?.inventory || user.access?.quotation)) {
+      try {
+        products = (await window.ColorwaysInventoryApi.list()).items;
+      } catch (error) {
+        console.error("Could not load inventory for the backup.", error);
+        toast(error.message || "Backup could not load inventory from the database.", 5000);
+        return;
+      }
+    }
     const payload = {
       app: "Colorways Quotation System",
       version: 1,

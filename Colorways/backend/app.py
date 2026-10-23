@@ -185,6 +185,68 @@ def validate_quotation(data):
     return quotation
 
 
+def validate_inventory(data):
+    if not isinstance(data, dict):
+        return None
+    items = data.get("items")
+    suppliers = data.get("suppliers")
+    if not isinstance(items, list) or len(items) > 10000 or not isinstance(suppliers, list) or len(suppliers) > 2000:
+        return None
+
+    normalized_items = []
+    ids = set()
+    skus = set()
+    for item in items:
+        if not isinstance(item, dict):
+            return None
+        item_id = item.get("id")
+        sku = item.get("sku")
+        name = item.get("name")
+        stock = item.get("stock")
+        if (
+            not isinstance(item_id, str) or not item_id.strip() or len(item_id) > 64
+            or not isinstance(sku, str) or not sku.strip() or len(sku) > 120
+            or not isinstance(name, str) or not name.strip() or len(name) > 200
+            or not isinstance(stock, int) or isinstance(stock, bool) or stock < 0
+            or item_id in ids or sku.casefold() in skus
+        ):
+            return None
+        if any(
+            not isinstance(item.get(key, ""), str) or len(item.get(key, "")) > maximum
+            for key, maximum in (("brand", 200), ("category", 200), ("supplier", 200), ("uom", 40))
+        ):
+            return None
+        for key in ("supplierPrice", "retailPrice", "wholesalePrice", "specialPrice"):
+            try:
+                price = float(item.get(key, 0))
+            except (TypeError, ValueError, OverflowError):
+                return None
+            if not math.isfinite(price) or price < 0:
+                return None
+        ids.add(item_id)
+        skus.add(sku.casefold())
+        normalized_items.append(dict(item))
+
+    normalized_suppliers = []
+    supplier_ids = set()
+    supplier_names = set()
+    for supplier in suppliers:
+        if not isinstance(supplier, dict):
+            return None
+        supplier_id = supplier.get("id")
+        name = supplier.get("name")
+        if (
+            not isinstance(supplier_id, str) or not supplier_id.strip() or len(supplier_id) > 64
+            or not isinstance(name, str) or not name.strip() or len(name) > 120
+            or supplier_id in supplier_ids or name.strip().casefold() in supplier_names
+        ):
+            return None
+        supplier_ids.add(supplier_id)
+        supplier_names.add(name.strip().casefold())
+        normalized_suppliers.append({"id": supplier_id, "name": name.strip()})
+    return {"items": normalized_items, "suppliers": normalized_suppliers}
+
+
 def quotation_from_row(row):
     data = row["data"]
     if isinstance(data, str):
@@ -538,6 +600,104 @@ def delete_quotation(quotation_id):
     if not deleted:
         return error("Quotation not found.", 404)
     return jsonify({"ok": True})
+
+
+def inventory_user(require_write=False):
+    user = current_user()
+    if not user:
+        return None, error("Sign in to access inventory.", 401)
+    access = normalized_access(user.get("access"))
+    if user["role"] != "admin":
+        allowed = access.get("inventory") if require_write else access.get("inventory") or access.get("quotation")
+        if not allowed:
+            return None, error("Inventory access required.", 403)
+    return user, None
+
+
+def inventory_from_connection(connection):
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT data FROM inventory_items ORDER BY sort_order, id")
+        items = cursor.fetchall()
+        cursor.execute("SELECT id, name FROM inventory_suppliers ORDER BY name")
+        suppliers = cursor.fetchall()
+    return {
+        "items": [json.loads(item["data"]) if isinstance(item["data"], str) else item["data"] for item in items],
+        "suppliers": suppliers,
+    }
+
+
+def replace_inventory(connection, inventory):
+    with connection.cursor() as cursor:
+        cursor.execute("DELETE FROM inventory_items")
+        cursor.execute("DELETE FROM inventory_suppliers")
+        for index, item in enumerate(inventory["items"]):
+            cursor.execute(
+                "INSERT INTO inventory_items (id, sku, sort_order, data) VALUES (%s, %s, %s, %s)",
+                (item["id"], item["sku"].strip(), index, json.dumps(item, ensure_ascii=False)),
+            )
+        for supplier in inventory["suppliers"]:
+            cursor.execute(
+                "INSERT INTO inventory_suppliers (id, name) VALUES (%s, %s)",
+                (supplier["id"], supplier["name"]),
+            )
+
+
+@app.get("/api/inventory")
+def list_inventory():
+    _, denied = inventory_user()
+    if denied:
+        return denied
+    connection = connect()
+    try:
+        inventory = inventory_from_connection(connection)
+    finally:
+        connection.close()
+    return jsonify(inventory)
+
+
+@app.put("/api/inventory")
+def save_inventory():
+    _, denied = inventory_user(require_write=True)
+    if denied:
+        return denied
+    inventory = validate_inventory(request.get_json(silent=True))
+    if inventory is None:
+        return error("Provide valid inventory items and suppliers.", 400)
+    connection = connect()
+    try:
+        replace_inventory(connection, inventory)
+        connection.commit()
+    except IntegrityError:
+        connection.rollback()
+        return error("Inventory contains a duplicate SKU or supplier name.", 409)
+    finally:
+        connection.close()
+    return jsonify(inventory)
+
+
+@app.post("/api/inventory/import")
+def import_inventory():
+    _, denied = inventory_user(require_write=True)
+    if denied:
+        return denied
+    inventory = validate_inventory(request.get_json(silent=True))
+    if inventory is None:
+        return error("Provide valid inventory items and suppliers.", 400)
+    connection = connect()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT id FROM inventory_items LIMIT 1 FOR UPDATE")
+            if cursor.fetchone():
+                connection.rollback()
+                return error("Inventory already exists in the database.", 409)
+        replace_inventory(connection, inventory)
+        connection.commit()
+    except IntegrityError:
+        connection.rollback()
+        return error("Inventory contains a duplicate SKU or supplier name.", 409)
+    finally:
+        connection.close()
+    return jsonify(inventory), 201
 
 
 @app.cli.command("create-admin")
