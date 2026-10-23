@@ -26,6 +26,6 @@ Start the app:
 .\.venv\Scripts\python.exe app.py
 ```
 
-Open `http://127.0.0.1:5000`. Do not open the HTML files directly; they need the Flask session cookie.
+Open `http://127.0.0.1:5000/index.html`. Do not open the HTML files directly; they need the Flask session cookie. If you open the login page through VS Code Live Server on `localhost:5500`, it automatically forwards to Flask on port `5000`; the backend must be running for sign-in and database access to work.
 
 Existing accounts in browser localStorage are not imported automatically. Create an admin with the command above, then register employees from the app. Existing non-account demo data remains browser-local.
