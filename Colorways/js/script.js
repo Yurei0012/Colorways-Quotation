@@ -15,8 +15,16 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ account, password }),
       });
-      const identity = await response.json();
-      if (!response.ok) throw new Error(identity.error || "Incorrect account or password.");
+      let identity;
+      try {
+        identity = await response.json();
+      } catch {
+        throw new Error(`The server returned an invalid login response (HTTP ${response.status}).`);
+      }
+      if (!identity || typeof identity !== "object" || Array.isArray(identity)) {
+        throw new Error(`The server returned an invalid login response (HTTP ${response.status}).`);
+      }
+      if (!response.ok) throw new Error(identity.error || `Sign-in failed (HTTP ${response.status}).`);
       if (!window.ColorwaysAuth.start(identity)) {
         await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
         throw new Error("Your browser is blocking session storage, so sign-in can't continue.");

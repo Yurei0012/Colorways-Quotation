@@ -9,6 +9,7 @@ import mysql.connector
 from dotenv import load_dotenv
 from flask import Flask, jsonify, redirect, request, send_from_directory, session
 from mysql.connector import Error
+from werkzeug.exceptions import HTTPException, InternalServerError
 from werkzeug.security import check_password_hash, generate_password_hash
 
 
@@ -192,6 +193,21 @@ def handle_large_request(_error):
     return json_error("Request data is too large.", 413)
 
 
+@app.errorhandler(Exception)
+def handle_unexpected_error(error):
+    if isinstance(error, HTTPException):
+        if request.path.startswith("/api/"):
+            return json_error(error.description, error.code)
+        return error
+
+    if request.path.startswith("/api/"):
+        app.logger.exception("Unexpected API error")
+        return json_error("An unexpected server error occurred.", 500)
+
+    app.logger.exception("Unexpected server error")
+    return InternalServerError()
+
+
 @app.get("/")
 def home():
     return redirect("/html/index.html")
@@ -227,7 +243,10 @@ def health():
 
 @app.post("/api/auth/login")
 def login():
-    body = request.get_json(silent=True) or {}
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return json_error("Enter your account and password.", 400)
+
     username = str(body.get("account", "")).strip()
     password = body.get("password")
     if not username or not isinstance(password, str):
@@ -253,7 +272,7 @@ def login():
         "name": admin["display_name"],
         "email": admin["email"],
         "role": "admin",
-    })
+    }), 200
 
 
 @app.post("/api/auth/logout")
