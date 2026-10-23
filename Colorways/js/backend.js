@@ -18,8 +18,8 @@
   const nativeRemove = Storage.prototype.removeItem;
   let active = false;
   let writeQueue = Promise.resolve();
+  const pendingWrites = new Set();
   let errorShown = false;
-  let lastWriteError = null;
 
   function showError(message) {
     console.error(message);
@@ -77,8 +77,13 @@
               showError(`Could not save ${key}: application data was not valid JSON.`);
               return;
             }
-            writeQueue = writeQueue.then(() => persist(String(key), parsed)).catch((error) => {
-              lastWriteError = error;
+            const pendingWrite = writeQueue.then(() => persist(String(key), parsed));
+            pendingWrites.add(pendingWrite);
+            pendingWrite.then(
+              () => pendingWrites.delete(pendingWrite),
+              () => pendingWrites.delete(pendingWrite),
+            );
+            writeQueue = pendingWrite.catch((error) => {
               showError(`Data was not saved to the database: ${error.message}`);
             });
           }
@@ -86,8 +91,13 @@
         Storage.prototype.removeItem = function (key) {
           nativeRemove.call(this, key);
           if (active && this === storage && KEYS.includes(String(key))) {
-            writeQueue = writeQueue.then(() => persist(String(key), null)).catch((error) => {
-              lastWriteError = error;
+            const pendingWrite = writeQueue.then(() => persist(String(key), null));
+            pendingWrites.add(pendingWrite);
+            pendingWrite.then(
+              () => pendingWrites.delete(pendingWrite),
+              () => pendingWrites.delete(pendingWrite),
+            );
+            writeQueue = pendingWrite.catch((error) => {
               showError(`Data was not saved to the database: ${error.message}`);
             });
           }
@@ -100,8 +110,10 @@
       }
     })(),
     async flush() {
-      await writeQueue;
-      if (lastWriteError) throw lastWriteError;
+      const writes = [...pendingWrites];
+      const results = await Promise.allSettled(writes);
+      const failedWrite = results.find((result) => result.status === "rejected");
+      if (failedWrite) throw failedWrite.reason;
     },
   };
 })();

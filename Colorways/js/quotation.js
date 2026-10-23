@@ -349,7 +349,7 @@
     };
   }
 
-  function saveQuotation() {
+  async function saveQuotation() {
     if (saving || (savedQuotationId && !editingQuotation)) return;
     const client = selectedClient();
     if (!client) {
@@ -376,6 +376,7 @@
         records.push(quotation);
       }
       localStorage.setItem(QUOTATIONS_KEY, JSON.stringify(records));
+      await window.ColorwaysBackend.flush();
       savedQuotationId = quotation.id;
       const wasEditing = Boolean(editingQuotation);
       editingQuotation = null;
@@ -391,7 +392,9 @@
       toast(`Quotation QT-${quotation.quotationNo} ${wasEditing ? "updated" : "saved"}.`);
     } catch (error) {
       console.error("Could not save quotation.", error);
-      toast("Quotation could not be saved. Browser storage may be unavailable or full.", 4500);
+      toast(error instanceof Error
+        ? `Quotation could not be saved: ${error.message}`
+        : "Quotation could not be saved. Browser storage may be unavailable or full.", 5000);
     } finally {
       saving = false;
       updateQuoteActions();
