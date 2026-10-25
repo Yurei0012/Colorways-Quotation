@@ -4,7 +4,19 @@ The Flask server serves the existing pages and handles account storage, sign-in,
 
 ## First run
 
-From this `backend` folder in Windows Terminal:
+From the repository root (`Colorways-Quotation`), the backend is in `Colorways\backend`, so start it with:
+
+```powershell
+python .\Colorways\backend\app.py
+```
+
+For setup or to use the shorter commands below, first change to the backend folder:
+
+```powershell
+Set-Location .\Colorways\backend
+```
+
+Then run these commands from that `backend` folder in Windows Terminal:
 
 ```powershell
 py -3.15 -m venv .venv
