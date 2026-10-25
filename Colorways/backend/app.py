@@ -9,7 +9,7 @@ from pathlib import Path
 import click
 import pymysql
 from dotenv import load_dotenv
-from flask import Flask, g, jsonify, redirect, request, send_from_directory, session
+from flask import Flask, Response, g, jsonify, redirect, request, send_from_directory, session
 from pymysql.cursors import DictCursor
 from pymysql.err import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -320,6 +320,58 @@ def auth_session():
 def logout():
     session.clear()
     return jsonify({"ok": True})
+
+
+def sql_literal(value):
+    if value is None:
+        return "NULL"
+    if isinstance(value, bool):
+        return "1" if value else "0"
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, (dict, list)):
+        value = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    if isinstance(value, bytes):
+        return "X'" + value.hex() + "'"
+    if hasattr(value, "isoformat"):
+        value = value.isoformat(sep=" ") if hasattr(value, "hour") else value.isoformat()
+    escaped = str(value).replace("\\", "\\\\").replace("'", "\\'")
+    escaped = escaped.replace("\0", "\\0").replace("\n", "\\n").replace("\r", "\\r").replace("\x1a", "\\Z")
+    return "'" + escaped + "'"
+
+
+@app.get("/api/admin/database/export")
+def export_database_sql():
+    admin = current_user()
+    if not admin or admin["role"] != "admin":
+        return error("Administrator access required.", 403)
+
+    connection = connect()
+    try:
+        statements = [
+            "-- Colorways database backup. Import with: mysql -u USER -p < this-file",
+            "SET NAMES utf8mb4;",
+            f"CREATE DATABASE IF NOT EXISTS `{DB_NAME}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;",
+            f"USE `{DB_NAME}`;",
+            DATABASE_SCHEMA.read_text(encoding="utf-8"),
+        ]
+        with connection.cursor() as cursor:
+            for table in ("users", "quotations", "inventory_items", "inventory_suppliers"):
+                cursor.execute(f"SELECT * FROM `{table}`")
+                columns = [item[0] for item in cursor.description]
+                names = ", ".join(f"`{name}`" for name in columns)
+                for row in cursor.fetchall():
+                    values = ", ".join(sql_literal(row[name]) for name in columns)
+                    statements.append(f"INSERT INTO `{table}` ({names}) VALUES ({values});")
+    finally:
+        connection.close()
+
+    content = "\n\n".join(statements) + "\n"
+    return Response(
+        content,
+        mimetype="application/sql",
+        headers={"Content-Disposition": "attachment; filename=colorways-database.sql"},
+    )
 
 
 @app.patch("/api/auth/profile")

@@ -26,8 +26,14 @@ Start the app:
 .\.venv\Scripts\python.exe app.py
 ```
 
+In VS Code, the Flask backend also starts automatically when you open the project folder. Allow automatic tasks when VS Code asks the first time. The task uses the Python interpreter selected for the workspace and runs `backend/app.py`; install the dependencies and configure `backend/.env` first as described above. If automatic tasks are disabled, you can still start the backend with the command above.
+
 Open `http://127.0.0.1:5000/index.html`. Do not open the HTML files directly; they need the Flask session cookie. If you open the login page through VS Code Live Server on `localhost:5500`, it automatically forwards to Flask on port `5000`; the backend must be running for sign-in and database access to work.
 
 Existing accounts in browser localStorage are not imported automatically. Create an admin with the command above, then register employees from the app. Existing non-account demo data remains browser-local.
 
-New quotations and their line items are saved to MySQL and shared across authorized quotation workspaces. On first use, existing non-demo quotations in that browser's local storage are imported once; seeded demo quotations are not imported. Inventory items and suppliers are also saved to MySQL and shared with the Quotation catalogue. When the database inventory is empty, the Inventory page imports its existing browser inventory once. Client records and reusable quotation presets remain browser-local.
+MySQL is the source of truth for accounts, quotations, inventory items, and suppliers. The JSON columns in the MySQL schema hold structured record details; the application does not use JSON files as its live database. Browser localStorage is used only as a cache and for existing migration paths. Client records, reusable quotation presets, the PDF footer, and activity logs remain browser-local.
+
+Settings can export the accessible quotation and inventory data as a portable JSON backup and import that backup into MySQL. Quotation records are added individually, with duplicate IDs or quotation numbers skipped. Inventory is imported only when the MySQL catalog is empty. Employee access permissions still apply to each data type.
+
+To move the entire database, an administrator can use **Settings → Copy the complete MySQL database → Download SQL**. This downloads `colorways-database.sql` with both the schema and all current rows. Copy that downloaded file to the other computer, configure its backend `.env` to use the same `MYSQL_DATABASE` name, then import the dump into that computer's MySQL server (for example, from Command Prompt: `mysql -u USER -p < colorways-database.sql`). The `database/colorways-database.sql` file in the project is the schema definition; it does not contain live records.

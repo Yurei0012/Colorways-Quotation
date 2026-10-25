@@ -91,15 +91,27 @@
           </form>
         </section>
 
-        <!-- Database backup (administrator only) -->
-        <section class="setting" aria-labelledby="backup-title">
+        <!-- Database transfer -->
+        <section class="setting" aria-labelledby="transfer-title">
           <div class="setting__head">
             <span class="setting__icon" data-icon="database" data-size="22" aria-hidden="true"></span>
             <div class="setting__text">
-              <h2 id="backup-title">Database backup</h2>
-              <p>Download a JSON copy of your quotations and product catalog.</p>
+              <h2 id="transfer-title">Transfer database</h2>
+              <p>Import a Colorways JSON backup. Quotations are added when their IDs and numbers are new. Inventory imports only when the database catalog is empty.</p>
             </div>
-            <button class="button setting__action" type="button" id="download-backup">Download</button>
+            <input id="transfer-file" type="file" accept=".json,application/json" hidden>
+            <button class="button setting__action" type="button" id="transfer-submit">Import Backup</button>
+          </div>
+        </section>
+
+        <section class="setting" data-admin-only aria-labelledby="sql-backup-title">
+          <div class="setting__head">
+            <span class="setting__icon" data-icon="database" data-size="22" aria-hidden="true"></span>
+            <div class="setting__text">
+              <h2 id="sql-backup-title">Copy the complete MySQL database</h2>
+              <p>Download a .sql file with the schema and all saved records. On the other computer, import it into MySQL.</p>
+            </div>
+            <button class="button setting__action" type="button" id="download-sql-backup">Download SQL</button>
           </div>
         </section>
 
@@ -109,7 +121,7 @@
             <span class="setting__icon" data-icon="mail" data-size="22" aria-hidden="true"></span>
             <div class="setting__text">
               <h2 id="send-title">Send back up to owner</h2>
-              <p>Open a Gmail draft addressed to the workspace owner. Attach your downloaded backup before sending.</p>
+              <p>Open a Gmail draft addressed to the workspace owner. Attach your downloaded SQL backup before sending.</p>
             </div>
             <button class="button setting__action" type="button" id="open-draft">Open Email Draft</button>
           </div>

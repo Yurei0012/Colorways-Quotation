@@ -163,6 +163,93 @@
       archives.unshift({ id: newId("a"), type, archivedAt: new Date().toISOString(), archivedBy: actorName(), record: copy });
       persist(KEYS.archives, archives);
     },
+    removeArchive(id) {
+      const position = archives.findIndex((entry) => entry.id === id);
+      if (position < 0) return false;
+      archives.splice(position, 1);
+      persist(KEYS.archives, archives);
+      return true;
+    },
+    async restoreArchive(entry) {
+      if (!entry || !entry.record) return false;
+      const record = JSON.parse(JSON.stringify(entry.record));
+      const storeList = (key, fallback = []) => {
+        try {
+          const raw = localStorage.getItem(key);
+          const value = raw ? JSON.parse(raw) : fallback;
+          return Array.isArray(value) ? value : fallback;
+        } catch (_) {
+          return fallback;
+        }
+      };
+      const writeList = (key, value) => {
+        try {
+          localStorage.setItem(key, JSON.stringify(value));
+          return true;
+        } catch (_) {
+          return false;
+        }
+      };
+
+      try {
+        switch (entry.type) {
+          case "Employee": {
+            const next = storeList(KEYS.employees, []);
+            const index = next.findIndex((person) => String(person.id) === String(record.id));
+            if (index >= 0) next.splice(index, 1, record);
+            else next.unshift(record);
+            employees.splice(0, employees.length, ...next);
+            if (!writeList(KEYS.employees, next)) throw new Error("Couldn't save restored employee data.");
+            break;
+          }
+          case "Client": {
+            const next = storeList(KEYS.clients, []);
+            const index = next.findIndex((person) => String(person.id) === String(record.id));
+            if (index >= 0) next.splice(index, 1, record);
+            else next.unshift(record);
+            clients.splice(0, clients.length, ...next);
+            if (!writeList(KEYS.clients, next)) throw new Error("Couldn't save restored client data.");
+            break;
+          }
+          case "Inventory": {
+            const key = "colorways.inventory";
+            const next = storeList(key, []);
+            const index = next.findIndex((item) => String(item.id) === String(record.id));
+            if (index >= 0) next.splice(index, 1, record);
+            else next.unshift(record);
+            if (!writeList(key, next)) throw new Error("Couldn't save restored inventory data.");
+            break;
+          }
+          case "Quotation Preset": {
+            const key = "colorways.quotation.presets";
+            const next = storeList(key, []);
+            const index = next.findIndex((preset) => String(preset.id) === String(record.id));
+            if (index >= 0) next.splice(index, 1, record);
+            else next.unshift(record);
+            if (!writeList(key, next)) throw new Error("Couldn't save restored preset data.");
+            break;
+          }
+          case "Quotation": {
+            if (!window.ColorwaysQuotationApi || typeof window.ColorwaysQuotationApi.create !== "function") {
+              throw new Error("Quotation API not available.");
+            }
+            const existing = await window.ColorwaysQuotationApi.list().catch(() => []);
+            const match = existing.find((quotation) => String(quotation.id) === String(record.id) || String(quotation.quotationNo) === String(record.quotationNo));
+            if (match) {
+              await window.ColorwaysQuotationApi.update({ ...match, ...record });
+            } else {
+              await window.ColorwaysQuotationApi.create(record);
+            }
+            break;
+          }
+          default:
+            return false;
+        }
+        return this.removeArchive(entry.id);
+      } catch (_) {
+        return false;
+      }
+    },
     addLog({ employee = actorName(), activity, module, detail = "" }) {
       logs.unshift({ id: newId("l"), employee, at: new Date().toISOString(), activity, module, detail });
       if (logs.length > 200) logs.length = 200;

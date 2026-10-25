@@ -507,6 +507,49 @@ body.app { background: var(--white); }
 .setting__form .field { margin-top: 0; }
 .setting__form .button { min-width: 148px; margin-top: 25px; justify-content: center; }
 
+.file-picker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 6px 10px;
+  overflow: hidden;
+  color: var(--ink);
+  background: var(--white);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  cursor: pointer;
+}
+.file-picker:hover { border-color: #aeb4bc; }
+.file-picker:focus-within { outline: 2px solid var(--blue); outline-offset: 2px; }
+.file-picker__button {
+  flex: none;
+  padding: 7px 12px;
+  color: var(--ink);
+  background: var(--soft);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.file-picker__name {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-picker input[type="file"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
 .switch {
   position: relative;
   flex: none;
@@ -905,6 +948,8 @@ textarea, select { font: inherit; color: inherit; }
 
 /* Settings */
 :root[data-theme="dark"] .settings { background: #171a20; }
+:root[data-theme="dark"] .file-picker { color: var(--ink); background: #12151a; border-color: #4b525d; }
+:root[data-theme="dark"] .file-picker__button { color: var(--ink); background: #232832; border-color: #4b525d; }
 :root[data-theme="dark"] .setting__icon { color: #ff7a86; background: rgba(208, 58, 70, 0.16); }
 :root[data-theme="dark"] .switch { background: #4b525d; }
 :root[data-theme="dark"] .switch[aria-checked="true"] { background: var(--red); }

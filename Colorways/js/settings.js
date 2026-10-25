@@ -149,74 +149,107 @@
 
   /* ---------- Available to everyone ---------- */
 
-  /* ---------- Database backup (JSON download) ---------- */
-
-  let lastBackupName = "";
-
-  function downloadFile(filename, text, type) {
-    const blob = new Blob([text], { type });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = filename;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const sqlBackupButton = $("#download-sql-backup");
+  if (sqlBackupButton) {
+    sqlBackupButton.addEventListener("click", async () => {
+      if (!requireAdmin()) return;
+      sqlBackupButton.disabled = true;
+      try {
+        const response = await fetch("/api/admin/database/export");
+        if (!response.ok) {
+          let message = "Could not export the MySQL database.";
+          try { message = (await response.json()).error || message; } catch (_) { /* keep fallback */ }
+          throw new Error(message);
+        }
+        const blob = await response.blob();
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "colorways-database.sql";
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        toast("Complete MySQL backup downloaded.", 4000);
+      } catch (error) {
+        toast(error.message || "Could not export the MySQL database.", 5000);
+      } finally {
+        sqlBackupButton.disabled = false;
+      }
+    });
   }
 
-  $("#download-backup").addEventListener("click", async () => {
-    let quotations = [];
-    let products = [];
-    const user = auth.session();
-    if (user && (user.role === "admin" || user.access?.quotation || user.access?.saved)) {
+  /* ---------- Database transfer (JSON import) ---------- */
+
+  const transferFile = $("#transfer-file");
+  const transferSubmit = $("#transfer-submit");
+  transferSubmit.addEventListener("click", () => transferFile.click());
+  transferFile.addEventListener("change", async () => {
+    const file = transferFile.files && transferFile.files[0];
+    transferFile.value = "";
+    if (!file) return;
+    let payload;
+    try {
+      payload = JSON.parse(await file.text());
+    } catch (_) {
+      toast("That file is not valid JSON.", 4500);
+      return;
+    }
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)
+      || payload.app !== "Colorways Quotation System"
+      || !Array.isArray(payload.quotations) || !Array.isArray(payload.products)) {
+      toast("Choose a Colorways backup with quotations and products.", 4500);
+      return;
+    }
+
+    const me = auth.session();
+    let importedQuotes = 0;
+    let skippedQuotes = 0;
+    let inventoryImported = false;
+    const failures = [];
+    if (me && (me.role === "admin" || me.access?.quotation)) {
+      for (const quotation of payload.quotations) {
+        try {
+          await window.ColorwaysQuotationApi.create(quotation);
+          importedQuotes += 1;
+        } catch (error) {
+          if (error.status === 409) skippedQuotes += 1;
+          else { failures.push(error.message); break; }
+        }
+      }
+    } else if (payload.quotations.length) {
+      skippedQuotes = payload.quotations.length;
+    }
+
+    if (payload.products.length && me && (me.role === "admin" || me.access?.inventory)) {
       try {
-        quotations = await window.ColorwaysQuotationApi.list();
+        await window.ColorwaysInventoryApi.importIfEmpty({
+          items: payload.products,
+          suppliers: Array.isArray(payload.suppliers) ? payload.suppliers : [],
+        });
+        inventoryImported = true;
       } catch (error) {
-        console.error("Could not load quotations for the backup.", error);
-        toast(error.message || "Backup could not load quotations from the database.", 5000);
-        return;
+        if (error.status !== 409) failures.push(error.message);
       }
     }
-    if (user && (user.role === "admin" || user.access?.inventory || user.access?.quotation)) {
-      try {
-        products = (await window.ColorwaysInventoryApi.list()).items;
-      } catch (error) {
-        console.error("Could not load inventory for the backup.", error);
-        toast(error.message || "Backup could not load inventory from the database.", 5000);
-        return;
-      }
+
+    const importedItems = inventoryImported ? payload.products.length : 0;
+    if (importedQuotes || importedItems) {
+      store.addLog({
+        activity: "Imported Database Backup",
+        module: "Administration",
+        detail: `Imported ${plural(importedQuotes, "quotation")} and ${plural(importedItems, "product")}.`,
+      });
     }
-    const payload = {
-      app: "Colorways Quotation System",
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      quotations,
-      products,
-    };
-
-    const filename = `colorways-backup-${today()}.json`;
-    downloadFile(filename, JSON.stringify(payload, null, 2), "application/json");
-    lastBackupName = filename;
-
-    store.addLog({
-      activity: "Downloaded Backup",
-      module: "Administration",
-      detail: `Downloaded a backup with ${plural(quotations.length, "quotation")} and ${plural(products.length, "product")}.`,
-    });
-
-    if (!quotations.length && !products.length) {
-      toast("Backup downloaded, but it's empty: no quotations or products are saved yet.", 5500);
-    } else {
-      toast(`Backup downloaded: ${plural(quotations.length, "quotation")}, ${plural(products.length, "product")}.`, 4000);
-    }
+    const summary = `Imported ${plural(importedQuotes, "quotation")}${skippedQuotes ? `; skipped ${plural(skippedQuotes, "quotation")}` : ""}${payload.products.length ? (inventoryImported ? `; imported ${plural(importedItems, "product")}` : "; inventory was left unchanged (it may already contain items or you may not have inventory access)") : ""}.`;
+    toast(failures.length ? `${summary} ${failures[0]}` : summary, 6500);
   });
 
   /* ---------- Send backup to owner (Gmail draft) ---------- */
 
   $("#open-draft").addEventListener("click", () => {
     const me = auth.profile();
-    const file = lastBackupName || `colorways-backup-${today()}.json`;
+    const file = "colorways-database.sql";
     const subject = `Colorways backup - ${today()}`;
     const body = [
       "Hello,",

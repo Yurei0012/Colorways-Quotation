@@ -64,5 +64,11 @@
     return saved;
   }
 
-  window.ColorwaysInventoryApi = { list, loadForInventory, save };
+  async function importIfEmpty(inventory) {
+    const saved = await request("/import", { method: "POST", body: JSON.stringify(inventory) });
+    cache(saved);
+    return saved;
+  }
+
+  window.ColorwaysInventoryApi = { list, loadForInventory, save, importIfEmpty };
 })();
