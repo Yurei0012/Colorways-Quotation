@@ -24,9 +24,9 @@ class InventoryCursor:
 
     def execute(self, statement, parameters=None):
         parameters = parameters or ()
-        if statement.startswith("SELECT data FROM inventory_items"):
+        if statement.startswith("SELECT * FROM inventory_items"):
             self.result = [
-                {"data": self.database.items[item_id]["data"]}
+                self.database.items[item_id]
                 for item_id in sorted(self.database.items, key=lambda key: self.database.items[key]["sort_order"])
             ]
         elif statement.startswith("SELECT id, name FROM inventory_suppliers"):
@@ -41,12 +41,20 @@ class InventoryCursor:
         elif statement == "DELETE FROM inventory_suppliers":
             self.database.suppliers.clear()
         elif statement.startswith("INSERT INTO inventory_items"):
-            item_id, sku, sort_order, data = parameters
-            self.database.items[item_id] = {
-                "sku": sku,
-                "sort_order": sort_order,
-                "data": data,
-            }
+            (
+                item_id, sku, sort_order, name, brand, category, supplier, stock, uom,
+                supplier_price, retail_price, wholesale_price, special_price, retail_markup,
+                wholesale_markup, special_markup, supplier_link, threshold, notes, image,
+            ) = parameters
+            self.database.items[item_id] = dict(
+                id=item_id, sku=sku, sort_order=sort_order, name=name, brand=brand,
+                category=category, supplier=supplier, stock=stock, uom=uom,
+                supplier_price=supplier_price, retail_price=retail_price,
+                wholesale_price=wholesale_price, special_price=special_price,
+                retail_markup=retail_markup, wholesale_markup=wholesale_markup,
+                special_markup=special_markup, supplier_link=supplier_link,
+                threshold=threshold, notes=notes, image=image,
+            )
         elif statement.startswith("INSERT INTO inventory_suppliers"):
             supplier_id, name = parameters
             self.database.suppliers[supplier_id] = {"name": name}
@@ -145,6 +153,15 @@ class InventoryApiTests(unittest.TestCase):
 
         duplicate_import = self.client.post("/api/inventory/import", json=self.inventory())
         self.assertEqual(duplicate_import.status_code, 409)
+
+    def test_uploaded_image_data_is_not_limited_to_varchar_length(self):
+        inventory = self.inventory()
+        inventory["items"][0]["image"] = f"data:image/jpeg;base64,{'A' * 2000}"
+
+        saved = self.client.put("/api/inventory", json=inventory)
+
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(self.client.get("/api/inventory").get_json()["items"][0]["image"], inventory["items"][0]["image"])
 
     def test_employee_requires_inventory_access_to_write(self):
         self.user.update({"role": "employee", "access": json.dumps({"quotation": True})})

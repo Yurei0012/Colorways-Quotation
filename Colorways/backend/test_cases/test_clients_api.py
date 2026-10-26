@@ -25,12 +25,14 @@ class ClientCursor:
     def execute(self, statement, parameters=None):
         parameters = parameters or ()
         self.rowcount = 0
-        if statement.startswith("SELECT data FROM clients"):
+        if statement.startswith("SELECT * FROM clients WHERE archived_at IS NULL"):
             self.result = [
-                {"data": record["data"]}
+                record
                 for record in sorted(self.database.records.values(), key=lambda item: item["name"])
                 if not record["archived"]
             ]
+        elif statement.startswith("SELECT item, quantity FROM client_purchased_items"):
+            self.result = self.database.records[parameters[0]]["purchased"]
         elif statement.startswith("SELECT COALESCE(MAX(CAST(client_id"):
             self.result = {"max_client_id": max(
                 (int(record["client_id"]) for record in self.database.records.values()),
@@ -42,15 +44,26 @@ class ClientCursor:
         elif statement.startswith("SELECT id FROM clients LIMIT 1"):
             self.result = next(({"id": client_id} for client_id in self.database.records), None)
         elif statement.startswith("INSERT INTO clients"):
-            client_id, public_id, name, company, data = parameters
+            client_id, public_id, name, company, address, mobile, designation, payment_terms, quotation_count = parameters
             self.database.records[client_id] = {
+                "id": client_id,
                 "client_id": public_id,
                 "name": name,
                 "company": company,
-                "data": data,
+                "address": address,
+                "mobile": mobile,
+                "designation": designation,
+                "payment_terms": payment_terms,
+                "quotation_count": quotation_count,
+                "purchased": [],
                 "archived": False,
             }
             self.rowcount = 1
+        elif statement.startswith("DELETE FROM client_purchased_items"):
+            self.database.records[parameters[0]]["purchased"] = []
+        elif statement.startswith("INSERT INTO client_purchased_items"):
+            client_id, _, item, quantity = parameters
+            self.database.records[client_id]["purchased"].append({"item": item, "quantity": quantity})
         elif statement.startswith("UPDATE clients SET archived_at=CURRENT_TIMESTAMP"):
             record = self.database.records.get(parameters[0])
             if record and not record["archived"]:
@@ -62,15 +75,18 @@ class ClientCursor:
                 record["archived"] = False
                 self.rowcount = 1
         elif statement.startswith("UPDATE clients"):
-            public_id, name, company, data, client_id = parameters
+            public_id, name, company, address, mobile, designation, payment_terms, quotation_count, client_id = parameters
             if client_id in self.database.records:
-                self.database.records[client_id] = {
+                self.database.records[client_id].update({
                     "client_id": public_id,
                     "name": name,
                     "company": company,
-                    "data": data,
-                    "archived": False,
-                }
+                    "address": address,
+                    "mobile": mobile,
+                    "designation": designation,
+                    "payment_terms": payment_terms,
+                    "quotation_count": quotation_count,
+                })
                 self.rowcount = 1
         elif statement.startswith("DELETE FROM clients"):
             record = self.database.records.get(parameters[0])
@@ -173,7 +189,8 @@ class ClientApiTests(unittest.TestCase):
         restored = self.client.post("/api/clients/client-1/restore")
         self.assertEqual(restored.status_code, 200)
         self.assertIn("client-1", self.database.records)
-        self.assertEqual(json.loads(self.database.records["client-1"]["data"]), removed)
+        self.assertEqual(self.database.records["client-1"]["address"], removed["address"])
+        self.assertEqual(self.database.records["client-1"]["purchased"][0]["item"], "Paper")
         self.assertEqual(len(self.client.get("/api/clients").get_json()["clients"]), 1)
         self.assertEqual(self.client.delete("/api/clients/client-1").status_code, 200)
         self.assertEqual(self.client.delete("/api/clients/client-1/permanent").status_code, 200)
