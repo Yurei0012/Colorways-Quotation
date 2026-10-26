@@ -1,6 +1,6 @@
 # Colorways Flask backend
 
-The Flask server serves the existing pages and handles account storage, sign-in, quotation APIs, and inventory APIs. MySQL stores users and their password hashes, roles, workspace permissions, quotation records with their line items, inventory items, and suppliers. Passwords are never returned to the browser.
+The Flask server serves the existing pages and handles account storage, sign-in, quotation APIs, inventory APIs, and client APIs. MySQL stores users and their password hashes, roles, workspace permissions, quotation records with their line items, inventory items, suppliers, and client records. Passwords are never returned to the browser.
 
 ## First run
 
@@ -44,7 +44,7 @@ Open `http://127.0.0.1:5000/index.html`. Do not open the HTML files directly; th
 
 Existing accounts in browser localStorage are not imported automatically. Create an admin with the command above, then register employees from the app. Existing non-account demo data remains browser-local.
 
-MySQL is the source of truth for accounts, quotations, inventory items, and suppliers. The JSON columns in the MySQL schema hold structured record details; the application does not use JSON files as its live database. Browser localStorage is used only as a cache and for existing migration paths. Client records, reusable quotation presets, the PDF footer, and activity logs remain browser-local.
+MySQL is the source of truth for accounts, quotations, inventory items, suppliers, and clients. Existing browser client records are imported once when the database has no clients. The JSON columns in the MySQL schema hold structured record details; the application does not use JSON files as its live database. Browser localStorage is used only as a cache and for existing migration paths. Reusable quotation presets, the PDF footer, and activity logs remain browser-local.
 
 Settings can export the accessible quotation and inventory data as a portable JSON backup and import that backup into MySQL. Quotation records are added individually, with duplicate IDs or quotation numbers skipped. Inventory is imported only when the MySQL catalog is empty. Employee access permissions still apply to each data type.
 

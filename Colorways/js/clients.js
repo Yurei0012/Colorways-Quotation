@@ -24,6 +24,8 @@
   };
 
   let query = "";
+  let loading = true;
+  let loadError = "";
   let editing = null;        // id of the client in the edit dialog
   let pendingDelete = null;  // id of the client waiting for delete confirmation
 
@@ -111,6 +113,11 @@
   }
 
   function render() {
+    if (loading || loadError) {
+      tbody.innerHTML = `<tr><td class="empty" colspan="10">${escapeHtml(loading ? "Loading clients…" : loadError)}</td></tr>`;
+      count.textContent = loading ? "Loading…" : "";
+      return;
+    }
     const list = store.clients.filter(matches);
     if (list.length) {
       tbody.innerHTML = list.map(rowHtml).join("");
@@ -143,6 +150,7 @@
 
   function openEdit(client) {
     editing = client.id;
+    $("#edit-title").textContent = "Edit client";
     $("#edit-lead").textContent = `Client ID ${text(client.clientId) || "—"}. Items purchased and the quotation count update on their own.`;
     Object.entries(fields).forEach(([key, input]) => {
       input.value = text(client[key]);
@@ -157,7 +165,7 @@
     if (event.target.matches("[aria-invalid]")) fieldError(event.target, "");
   });
 
-  editForm.addEventListener("submit", (event) => {
+  editForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (!canModify()) { editDialog.close(); return refuse(); }
     const client = findClient(editing);
@@ -184,7 +192,15 @@
       return;
     }
 
-    Object.assign(client, next);
+    let updated;
+    try {
+      updated = await window.ColorwaysClientApi.update({ ...client, ...next });
+    } catch (error) {
+      console.error("Could not save client changes to the database.", error);
+      toast(error.message || "Client changes could not be saved.", 4500);
+      return;
+    }
+    Object.assign(client, updated);
     store.saveClients();
     store.addLog({
       activity: "Edited Client",
@@ -206,13 +222,20 @@
     deleteDialog.showModal();
   }
 
-  $("#confirm-delete").addEventListener("click", () => {
+  $("#confirm-delete").addEventListener("click", async () => {
     deleteDialog.close();
     const client = findClient(pendingDelete);
     pendingDelete = null;
     if (!client) return;
     if (!canModify()) return refuse();
 
+    try {
+      await window.ColorwaysClientApi.remove(client.id);
+    } catch (error) {
+      console.error("Could not archive client in the database.", error);
+      toast(error.message || "Client could not be deleted.", 4500);
+      return;
+    }
     store.clients.splice(store.clients.indexOf(client), 1);
     store.saveClients();
     store.archive("Client", client);
@@ -233,6 +256,18 @@
   });
 
   render();
+  window.ColorwaysClientApi.list().then((clients) => {
+    store.clients.splice(0, store.clients.length, ...clients);
+    store.saveClients();
+    loading = false;
+    render();
+  }).catch((error) => {
+    console.error("Could not load clients from the database.", error);
+    loading = false;
+    loadError = error.message || "Clients could not be loaded from the database.";
+    render();
+    toast(loadError, 5000);
+  });
   const currentUser = auth.session();
   if (currentUser && (currentUser.role === "admin" || currentUser.access?.quotation || currentUser.access?.saved)) {
     window.ColorwaysQuotationApi.list().then((records) => {

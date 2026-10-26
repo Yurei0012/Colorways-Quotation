@@ -50,3 +50,18 @@ CREATE TABLE IF NOT EXISTS inventory_suppliers (
 ) ENGINE=InnoDB
   DEFAULT CHARSET=utf8mb4
   COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS clients (
+  id VARCHAR(64) NOT NULL PRIMARY KEY,
+  client_id VARCHAR(32) NOT NULL,
+  name VARCHAR(120) NOT NULL,
+  company VARCHAR(120) NOT NULL,
+  data JSON NOT NULL,
+  archived_at TIMESTAMP NULL DEFAULT NULL,
+  UNIQUE KEY uq_clients_client_id (client_id),
+  KEY ix_clients_name (name),
+  KEY ix_clients_company (company),
+  KEY ix_clients_archived_at (archived_at)
+) ENGINE=InnoDB
+  DEFAULT CHARSET=utf8mb4
+  COLLATE=utf8mb4_unicode_ci;

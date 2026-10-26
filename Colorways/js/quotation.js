@@ -7,7 +7,6 @@
 
   const { $, escapeHtml, toast, store } = app;
   const INVENTORY_KEY = "colorways.inventory";
-  const CLIENTS_KEY = "colorways.clients.v2";
   const PRESETS_KEY = "colorways.quotation.presets";
   const IMAGE_DIR = "../Images/inventory/";
   const fallbackItems = [
@@ -201,7 +200,7 @@
     clientForm.elements.name.focus();
   }
 
-  function saveClient(event) {
+  async function saveClient(event) {
     event.preventDefault();
     if (!clientForm.reportValidity()) return;
     const values = Object.fromEntries(["name", "company", "address", "mobile", "designation", "paymentTerms"]
@@ -221,22 +220,20 @@
       purchased: [],
       quotations: 0,
     };
-    const updated = current
-      ? store.clients.map((client) => String(client.id) === String(editingClientId) ? next : client)
-      : [...store.clients, next];
     try {
-      localStorage.setItem(CLIENTS_KEY, JSON.stringify(updated));
+      const saved = current
+        ? await window.ColorwaysClientApi.update(next)
+        : await window.ColorwaysClientApi.create(next);
+      if (current) Object.assign(current, saved);
+      else store.clients.push(saved);
+      selectedClientId = saved.id;
+      clientDialog.close();
+      renderClients();
+      toast(current ? "Client information updated." : "New client added.");
     } catch (error) {
-      console.error("Could not save client information.", error);
-      toast("Client could not be saved. Browser storage may be unavailable or full.", 4500);
-      return;
+      console.error("Could not save client information to the database.", error);
+      toast(error.message || "Client could not be saved to the database.", 4500);
     }
-    if (current) Object.assign(current, next);
-    else store.clients.push(next);
-    selectedClientId = next.id;
-    clientDialog.close();
-    renderClients();
-    toast(current ? "Client information updated." : "New client added.");
   }
 
   function addSelectedProducts() {
@@ -746,9 +743,24 @@
     });
   });
 
-  restoreQuotationForEdit();
   initFilters();
   render();
+  window.ColorwaysClientApi.list().then((records) => {
+    store.clients.splice(0, store.clients.length, ...records);
+    store.saveClients();
+    if (!store.clients.some((client) => String(client.id) === String(selectedClientId))) {
+      selectedClientId = store.clients[0]?.id || "";
+    }
+    renderClients();
+    restoreQuotationForEdit();
+  }).catch((error) => {
+    console.error("Could not load clients from the database.", error);
+    store.clients.splice(0, store.clients.length);
+    selectedClientId = "";
+    renderClients();
+    restoreQuotationForEdit();
+    toast(error.message || "Clients could not be loaded from the database.", 5000);
+  });
   window.ColorwaysQuotationApi.list().then((records) => {
     savedQuotations = records;
     quotationsReady = true;

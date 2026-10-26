@@ -356,7 +356,7 @@ def export_database_sql():
             DATABASE_SCHEMA.read_text(encoding="utf-8"),
         ]
         with connection.cursor() as cursor:
-            for table in ("users", "quotations", "inventory_items", "inventory_suppliers"):
+            for table in ("users", "quotations", "inventory_items", "inventory_suppliers", "clients"):
                 cursor.execute(f"SELECT * FROM `{table}`")
                 columns = [item[0] for item in cursor.description]
                 names = ", ".join(f"`{name}`" for name in columns)
@@ -652,6 +652,258 @@ def delete_quotation(quotation_id):
     if not deleted:
         return error("Quotation not found.", 404)
     return jsonify({"ok": True})
+
+
+def clients_user():
+    user = current_user()
+    if not user:
+        return None, error("Sign in to access clients.", 401)
+    access = normalized_access(user.get("access"))
+    if user["role"] != "admin" and not (access.get("clients") or access.get("quotation")):
+        return None, error("Client or quotation access required.", 403)
+    return user, None
+
+
+def validate_client(data):
+    if not isinstance(data, dict):
+        return None
+    client = dict(data)
+    client_id = client.get("id")
+    public_id = client.get("clientId")
+    if not isinstance(client_id, (str, int)) or not str(client_id).strip() or len(str(client_id)) > 64:
+        return None
+    if public_id is not None and (not isinstance(public_id, (str, int)) or len(str(public_id)) > 32):
+        return None
+
+    limits = {
+        "name": 120,
+        "company": 120,
+        "address": 255,
+        "mobile": 40,
+        "designation": 100,
+        "paymentTerms": 100,
+    }
+    for key, maximum in limits.items():
+        value = client.get(key, "")
+        if not isinstance(value, str) or len(value.strip()) > maximum:
+            return None
+        client[key] = value.strip()
+    if not client["name"] or not client["company"] or not client["address"]:
+        return None
+    purchased = client.get("purchased", [])
+    if not isinstance(purchased, list) or len(purchased) > 1000 or any(not isinstance(item, dict) for item in purchased):
+        return None
+    try:
+        quotation_count = int(client.get("quotations", 0))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if quotation_count < 0 or quotation_count > 2147483647:
+        return None
+    client["id"] = str(client_id).strip()
+    client["clientId"] = str(client.get("clientId", "")).strip()
+    client["purchased"] = purchased
+    client["quotations"] = quotation_count
+    return client
+
+
+def client_from_row(row):
+    data = row["data"]
+    if isinstance(data, str):
+        data = json.loads(data)
+    if not isinstance(data, dict):
+        raise ValueError("Stored client data must be a JSON object.")
+    return data
+
+
+def next_client_id(connection):
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT COALESCE(MAX(CAST(client_id AS UNSIGNED)), 0) AS max_client_id FROM clients")
+        row = cursor.fetchone()
+    return str(int(row["max_client_id"] or 0) + 1)
+
+
+def insert_client(connection, client):
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO clients (id, client_id, name, company, data) VALUES (%s, %s, %s, %s, %s)",
+            (
+                client["id"],
+                client["clientId"],
+                client["name"],
+                client["company"],
+                json.dumps(client, ensure_ascii=False),
+            ),
+        )
+
+
+@app.route("/api/clients", methods=["GET", "POST"])
+def clients():
+    _, denied = clients_user()
+    if denied:
+        return denied
+    if request.method == "GET":
+        connection = connect()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT data FROM clients WHERE archived_at IS NULL ORDER BY name, id")
+                records = [client_from_row(row) for row in cursor.fetchall()]
+        finally:
+            connection.close()
+        return jsonify({"clients": records})
+
+    client = validate_client(request.get_json(silent=True))
+    if client is None:
+        return error("Provide a valid client record.", 400)
+    connection = connect()
+    try:
+        if not client.get("clientId"):
+            client["clientId"] = next_client_id(connection)
+        insert_client(connection, client)
+        connection.commit()
+    except IntegrityError:
+        connection.rollback()
+        return error("A client with that ID already exists.", 409)
+    finally:
+        connection.close()
+    return jsonify({"client": client}), 201
+
+
+@app.put("/api/clients/<client_id>")
+def update_client(client_id):
+    _, denied = clients_user()
+    if denied:
+        return denied
+    client = validate_client(request.get_json(silent=True))
+    if client is None:
+        return error("Provide a valid client record.", 400)
+    client["id"] = client_id
+    connection = connect()
+    try:
+        if not client["clientId"]:
+            client["clientId"] = next_client_id(connection)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE clients SET client_id=%s, name=%s, company=%s, data=%s "
+                "WHERE id=%s AND archived_at IS NULL",
+                (
+                    client["clientId"],
+                    client["name"],
+                    client["company"],
+                    json.dumps(client, ensure_ascii=False),
+                    client_id,
+                ),
+            )
+            updated = cursor.rowcount
+        connection.commit()
+    except IntegrityError:
+        connection.rollback()
+        return error("A client with that ID already exists.", 409)
+    finally:
+        connection.close()
+    if not updated:
+        return error("Client not found.", 404)
+    return jsonify({"client": client})
+
+
+@app.delete("/api/clients/<client_id>")
+def delete_client(client_id):
+    _, denied = clients_user()
+    if denied:
+        return denied
+    connection = connect()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "UPDATE clients SET archived_at=CURRENT_TIMESTAMP WHERE id=%s AND archived_at IS NULL",
+                (client_id,),
+            )
+            archived = cursor.rowcount
+        connection.commit()
+    finally:
+        connection.close()
+    if not archived:
+        return error("Client not found.", 404)
+    return jsonify({"ok": True})
+
+
+@app.post("/api/clients/<client_id>/restore")
+def restore_client(client_id):
+    _, denied = clients_user()
+    if denied:
+        return denied
+    connection = connect()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE clients SET archived_at=NULL WHERE id=%s AND archived_at IS NOT NULL", (client_id,))
+            restored = cursor.rowcount
+        connection.commit()
+    finally:
+        connection.close()
+    if not restored:
+        return error("Archived client not found.", 404)
+    return jsonify({"ok": True})
+
+
+@app.delete("/api/clients/<client_id>/permanent")
+def permanently_delete_client(client_id):
+    _, denied = clients_user()
+    if denied:
+        return denied
+    connection = connect()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("DELETE FROM clients WHERE id=%s AND archived_at IS NOT NULL", (client_id,))
+            deleted = cursor.rowcount
+        connection.commit()
+    finally:
+        connection.close()
+    if not deleted:
+        return error("Archived client not found.", 404)
+    return jsonify({"ok": True})
+
+
+@app.post("/api/clients/import")
+def import_clients():
+    _, denied = clients_user()
+    if denied:
+        return denied
+    data = request.get_json(silent=True)
+    records = data.get("clients") if isinstance(data, dict) else None
+    if not isinstance(records, list) or len(records) > 10000:
+        return error("Provide a valid list of client records.", 400)
+    clients_to_import = [validate_client(record) for record in records]
+    if any(client is None for client in clients_to_import):
+        return error("Client import contains an invalid record.", 400)
+    used_public_ids = {client["clientId"] for client in clients_to_import if client["clientId"]}
+    next_public_id = 1
+    for client in clients_to_import:
+        if not client["clientId"]:
+            while str(next_public_id) in used_public_ids:
+                next_public_id += 1
+            client["clientId"] = str(next_public_id)
+            used_public_ids.add(client["clientId"])
+            next_public_id += 1
+    ids = [client["id"] for client in clients_to_import]
+    public_ids = [client["clientId"] for client in clients_to_import]
+    if len(set(ids)) != len(ids) or len(set(public_ids)) != len(public_ids):
+        return error("Client import contains duplicate IDs.", 400)
+
+    connection = connect()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT id FROM clients LIMIT 1 FOR UPDATE")
+            if cursor.fetchone():
+                connection.rollback()
+                return error("Clients already exist in the database.", 409)
+        for client in clients_to_import:
+            insert_client(connection, client)
+        connection.commit()
+    except IntegrityError:
+        connection.rollback()
+        return error("Client import contains duplicate IDs.", 409)
+    finally:
+        connection.close()
+    return jsonify({"clients": clients_to_import}), 201
 
 
 def inventory_user(require_write=False):

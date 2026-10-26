@@ -25,10 +25,19 @@
     }
   }
 
-  function deleteEntry(entry) {
+  async function deleteEntry(entry) {
     const label = (entry.record && (entry.record.name || entry.record.company || entry.record.quotationNo || entry.type)) || entry.type;
     const confirmed = window.confirm(`Delete this archived ${entry.type.toLowerCase()} permanently?`);
     if (!confirmed) return;
+    if (entry.type === "Client") {
+      try {
+        await window.ColorwaysClientApi.permanentlyRemove(entry.record.id);
+      } catch (error) {
+        console.error("Could not permanently remove archived client from the database.", error);
+        toast(error.message || "Archived client could not be deleted.", 4500);
+        return;
+      }
+    }
     const removed = app.store.archives.filter((item) => item.id !== entry.id);
     app.store.archives.splice(0, app.store.archives.length, ...removed);
     localStorage.setItem("colorways.archives", JSON.stringify(app.store.archives));
@@ -134,9 +143,7 @@
       return;
     }
 
-    if (button.dataset.action === "delete-archive") {
-      deleteEntry(entry);
-    }
+    if (button.dataset.action === "delete-archive") await deleteEntry(entry);
   });
 
   render();
