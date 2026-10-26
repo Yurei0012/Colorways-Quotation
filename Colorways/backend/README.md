@@ -1,6 +1,6 @@
 # Colorways Flask backend
 
-The Flask server serves the existing pages and handles account storage, sign-in, quotation APIs, inventory APIs, and client APIs. MySQL stores users and their password hashes, roles, workspace permissions, quotation records with their line items, inventory items, suppliers, and client records. Passwords are never returned to the browser.
+The Flask server serves the existing pages and handles account storage, sign-in, quotation APIs, and inventory APIs. MySQL stores users and their password hashes, roles, workspace permissions, quotation records with their line items, inventory items, and suppliers. Passwords are never returned to the browser.
 
 ## First run
 
@@ -24,7 +24,7 @@ py -3.15 -m venv .venv
 Copy-Item .env.example .env
 ```
 
-Edit `.env` with your local MySQL host, database username, and password. The supplied MySQL application account is `Bnome`; put its password in the quoted `MYSQL_PASSWORD` setting. Keep `.env` private; `.gitignore` excludes it. The app creates the configured database when it first connects and applies the idempotent table definitions from `../database/colorways-database.sql`. Keep schema scripts in the sibling `Colorways/database` folder. The MySQL account needs permission to create databases and tables. The separate MySQL root password is only needed when configuring MySQL itself; Flask connects with the application account above.
+Edit `.env` with your local MySQL host, database username, and password. The supplied MySQL application account is `Bnome`; put its password in the quoted `MYSQL_PASSWORD` setting. Keep `.env` private; `.gitignore` excludes it. The app creates the configured database when it first connects and applies the idempotent table definitions from `../database/colorways-database.sql`. If that SQL file is missing, the backend restores it from its bundled schema on the next startup/request. This restores the schema file only; it does not recover deleted database records. Keep the SQL file and bundled fallback in sync when changing the schema. The MySQL account needs permission to create databases and tables. The separate MySQL root password is only needed when configuring MySQL itself; Flask connects with the application account above.
 
 Create the first app administrator with a new password (the command prompts privately):
 
@@ -44,8 +44,8 @@ Open `http://127.0.0.1:5000/index.html`. Do not open the HTML files directly; th
 
 Existing accounts in browser localStorage are not imported automatically. Create an admin with the command above, then register employees from the app. Existing non-account demo data remains browser-local.
 
-MySQL is the source of truth for accounts, quotations, inventory items, suppliers, and clients. These records use regular MySQL columns and related tables, including separate line-item tables for quotations and client purchase history; the schema does not use MySQL JSON columns. Existing databases are migrated automatically on first startup, with their stored records moved into the relational tables. Existing browser client records are imported once when the database has no clients. Browser localStorage is used only as a cache and for existing migration paths. Reusable quotation presets, the PDF footer, and activity logs remain browser-local.
+MySQL is the source of truth for accounts, quotations, inventory items, suppliers, and client records. On startup, the backend migrates existing relational account, quotation, and inventory records into the current JSON columns without deleting the original fields or rows. Browser localStorage is used only as a cache and for existing migration paths. Reusable quotation presets, the PDF footer, and activity logs remain browser-local.
 
 Settings can export the accessible quotation and inventory data as a portable JSON backup and import that backup into MySQL. Quotation records are added individually, with duplicate IDs or quotation numbers skipped. Inventory is imported only when the MySQL catalog is empty. Employee access permissions still apply to each data type.
 
-To move the entire database, an administrator can use **Settings → Copy the complete MySQL database → Download SQL**. This downloads a single, self-contained `colorways-database.sql` with the schema and all current rows. Importing it drops and recreates the listed Colorways tables before restoring their rows, replacing any existing records in those tables. Copy the downloaded file to the other computer, configure its backend `.env` to use the same `MYSQL_DATABASE` name, then import the dump into that computer's MySQL server (for example, from Command Prompt: `mysql -u USER -p < colorways-database.sql`). The `database/colorways-database.sql` file in the project is the schema definition used to create tables; it does not contain live records.
+To move the entire database, an administrator can use **Settings → Copy the complete MySQL database → Download SQL**. This downloads `colorways-database.sql` with both the schema and all current rows. Copy that downloaded file to the other computer, configure its backend `.env` to use the same `MYSQL_DATABASE` name, then import the dump into that computer's MySQL server (for example, from Command Prompt: `mysql -u USER -p < colorways-database.sql`). The `database/colorways-database.sql` file in the project is the schema definition; it does not contain live records.

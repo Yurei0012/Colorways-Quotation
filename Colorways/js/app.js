@@ -208,11 +208,11 @@
             }
             const restored = await window.ColorwaysClientApi.restore(record.id, record);
             const next = storeList(KEYS.clients, []);
-            const index = next.findIndex((person) => String(person.id) === String(restored.id));
+            const index = next.findIndex((person) => String(person.id) === String(record.id));
             if (index >= 0) next.splice(index, 1, restored);
             else next.unshift(restored);
             clients.splice(0, clients.length, ...next);
-            this.saveClients();
+            if (!writeList(KEYS.clients, next)) throw new Error("Couldn't save restored client data.");
             break;
           }
           case "Inventory": {

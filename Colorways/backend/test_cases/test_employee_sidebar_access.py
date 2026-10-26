@@ -95,10 +95,9 @@ class EmployeeAccessTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.get_json()["access"]["quotation"])
         self.assertTrue(response.get_json()["access"]["inventory"])
-        saved_access = dict(zip(app.ACCESS_KEYS, record["parameters"][:5]))
+        saved_access = json.loads(record["parameters"][0])
         self.assertFalse(saved_access["quotation"])
         self.assertTrue(saved_access["inventory"])
-        self.assertIn("can_quotation", record["statement"])
         response.close()
 
     def test_employee_page_injects_the_active_account_and_employee_role(self):

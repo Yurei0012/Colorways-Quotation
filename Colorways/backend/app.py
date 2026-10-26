@@ -14,6 +14,8 @@ from pymysql.cursors import DictCursor
 from pymysql.err import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from schema_defaults import DEFAULT_DATABASE_SCHEMA
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 HTML_DIR = BASE_DIR / "html"
 DATABASE_SCHEMA = BASE_DIR / "database" / "colorways-database.sql"
@@ -25,24 +27,6 @@ DB_PORT = int(os.getenv("MYSQL_PORT", "3306"))
 DB_USER = os.getenv("MYSQL_USER", "root")
 DB_PASSWORD = os.getenv("MYSQL_PASSWORD", "")
 ACCESS_KEYS = ("quotation", "inventory", "saved", "clients", "settings")
-DATABASE_TABLES = (
-    "users",
-    "quotations",
-    "quotation_items",
-    "inventory_items",
-    "inventory_suppliers",
-    "clients",
-    "client_purchased_items",
-)
-DATABASE_DROP_ORDER = (
-    "client_purchased_items",
-    "quotation_items",
-    "clients",
-    "inventory_suppliers",
-    "inventory_items",
-    "quotations",
-    "users",
-)
 WORKSPACE_PAGES = {
     "quotation": "quotation.html",
     "inventory": "inventory.html",
@@ -83,6 +67,162 @@ def connect(database=True):
     return pymysql.connect(**options)
 
 
+def read_database_schema():
+    try:
+        return DATABASE_SCHEMA.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        DATABASE_SCHEMA.parent.mkdir(parents=True, exist_ok=True)
+        DATABASE_SCHEMA.write_text(DEFAULT_DATABASE_SCHEMA, encoding="utf-8")
+        app.logger.warning("Database schema was missing and has been restored to %s", DATABASE_SCHEMA)
+        return DEFAULT_DATABASE_SCHEMA
+
+
+def _table_columns(cursor, table):
+    cursor.execute(f"SHOW COLUMNS FROM `{table}`")
+    return {row["Field"]: row for row in cursor.fetchall()}
+
+
+def migrate_existing_database(connection):
+    with connection.cursor() as cursor:
+        user_columns = _table_columns(cursor, "users")
+        if "access" not in user_columns:
+            cursor.execute("ALTER TABLE users ADD COLUMN access JSON NULL")
+        if "access" not in user_columns or user_columns["access"]["Null"] == "YES":
+            legacy_access_columns = _table_columns(cursor, "users")
+            access_columns = [f"can_{key}" for key in ACCESS_KEYS]
+            if all(column in legacy_access_columns for column in access_columns):
+                cursor.execute(
+                    "SELECT id, access, " + ", ".join(access_columns) + " FROM users WHERE access IS NULL"
+                )
+                for row in cursor.fetchall():
+                    access = {key: bool(row[f"can_{key}"]) for key in ACCESS_KEYS}
+                    cursor.execute(
+                        "UPDATE users SET access=%s WHERE id=%s",
+                        (json.dumps(access), row["id"]),
+                    )
+            else:
+                cursor.execute(
+                    "UPDATE users SET access=%s WHERE access IS NULL",
+                    (json.dumps({key: True for key in ACCESS_KEYS}),),
+                )
+            cursor.execute("ALTER TABLE users MODIFY COLUMN access JSON NOT NULL")
+
+        quotation_columns = _table_columns(cursor, "quotations")
+        if "data" not in quotation_columns:
+            cursor.execute("ALTER TABLE quotations ADD COLUMN data JSON NULL")
+        if "data" not in quotation_columns or quotation_columns["data"]["Null"] == "YES":
+            cursor.execute("SHOW TABLES LIKE 'quotation_items'")
+            has_quotation_items = cursor.fetchone() is not None
+            cursor.execute("SELECT * FROM quotations WHERE data IS NULL")
+            quotations = cursor.fetchall()
+            for row in quotations:
+                items = []
+                if has_quotation_items:
+                    cursor.execute(
+                        "SELECT item_id, name, brand, uom, description, quantity, unit_price, amount "
+                        "FROM quotation_items WHERE quotation_id=%s ORDER BY sort_order, id",
+                        (row["id"],),
+                    )
+                    items = [
+                        {
+                            "itemId": item["item_id"],
+                            "name": item["name"],
+                            "brand": item["brand"],
+                            "uom": item["uom"],
+                            "description": item["description"],
+                            "qty": float(item["quantity"]),
+                            "unitPrice": float(item["unit_price"]),
+                            "amount": float(item["amount"]),
+                        }
+                        for item in cursor.fetchall()
+                    ]
+                quotation = {
+                    "id": row["id"],
+                    "quotationNo": row["quotation_no"],
+                    "company": row["company"],
+                    "clientId": row.get("client_id", ""),
+                    "client": row.get("client_name", ""),
+                    "contact": row.get("contact", ""),
+                    "address": row.get("address", ""),
+                    "mobile": row.get("mobile", ""),
+                    "designation": row.get("designation", ""),
+                    "payment": row.get("payment_terms", ""),
+                    "date": row.get("quotation_date", ""),
+                    "validUntil": row.get("valid_until", ""),
+                    "savedDate": row.get("saved_date", ""),
+                    "createdBy": row.get("created_by", ""),
+                    "wholesale": bool(row.get("wholesale", False)),
+                    "revisionRequest": row.get("revision_request", ""),
+                    "status": row["status"],
+                    "total": float(row["total"]),
+                    "items": items,
+                }
+                cursor.execute(
+                    "UPDATE quotations SET data=%s WHERE id=%s",
+                    (json.dumps(quotation, ensure_ascii=False), row["id"]),
+                )
+            cursor.execute("ALTER TABLE quotations MODIFY COLUMN data JSON NOT NULL")
+
+        inventory_columns = _table_columns(cursor, "inventory_items")
+        if "data" not in inventory_columns:
+            cursor.execute("ALTER TABLE inventory_items ADD COLUMN data JSON NULL")
+        if "data" not in inventory_columns or inventory_columns["data"]["Null"] == "YES":
+            cursor.execute("SELECT * FROM inventory_items WHERE data IS NULL")
+            for row in cursor.fetchall():
+                item = {
+                    "id": row["id"],
+                    "sku": row["sku"],
+                    "name": row["name"],
+                    "brand": row["brand"],
+                    "category": row["category"],
+                    "supplier": row["supplier"],
+                    "stock": row["stock"],
+                    "uom": row["uom"],
+                    "supplierPrice": float(row["supplier_price"]),
+                    "retailPrice": float(row["retail_price"]),
+                    "wholesalePrice": float(row["wholesale_price"]),
+                    "specialPrice": float(row["special_price"]),
+                    "retailMarkup": float(row["retail_markup"]),
+                    "wholesaleMarkup": float(row["wholesale_markup"]),
+                    "specialMarkup": float(row["special_markup"]),
+                    "supplierLink": row["supplier_link"],
+                    "threshold": row["threshold"],
+                    "notes": row["notes"] or "",
+                    "image": row["image"] or "",
+                }
+                cursor.execute(
+                    "UPDATE inventory_items SET data=%s WHERE id=%s",
+                    (json.dumps(item, ensure_ascii=False), row["id"]),
+                )
+            cursor.execute("ALTER TABLE inventory_items MODIFY COLUMN data JSON NOT NULL")
+            cursor.execute("ALTER TABLE inventory_items MODIFY COLUMN name VARCHAR(200) NOT NULL DEFAULT ''")
+            cursor.execute("ALTER TABLE inventory_items MODIFY COLUMN notes TEXT NULL")
+            cursor.execute("ALTER TABLE inventory_items MODIFY COLUMN image LONGTEXT NULL")
+
+        cursor.execute(
+            "INSERT IGNORE INTO schema_migrations (version) "
+            "VALUES ('client_quotation_count_includes_saved_quotes_v1')"
+        )
+        if cursor.rowcount == 1:
+            cursor.execute(
+                "UPDATE clients c JOIN ("
+                "SELECT JSON_UNQUOTE(JSON_EXTRACT(data, '$.clientId')) AS client_id, "
+                "COUNT(*) AS quote_count FROM quotations "
+                "WHERE JSON_EXTRACT(data, '$.clientId') IS NOT NULL "
+                "GROUP BY JSON_UNQUOTE(JSON_EXTRACT(data, '$.clientId'))"
+                ") q ON q.client_id = c.id "
+                "SET c.quotation_count = c.quotation_count + q.quote_count"
+            )
+
+
+def adjust_client_quotation_count(cursor, client_id, change):
+    if client_id is not None and str(client_id).strip():
+        cursor.execute(
+            "UPDATE clients SET quotation_count = GREATEST(quotation_count + %s, 0) WHERE id = %s",
+            (change, client_id),
+        )
+
+
 def init_database():
     server = connect(database=False)
     try:
@@ -98,183 +238,15 @@ def init_database():
     database = connect()
     try:
         with database.cursor() as cursor:
-            schema = DATABASE_SCHEMA.read_text(encoding="utf-8")
+            schema = read_database_schema()
             for statement in schema.split(";"):
                 if statement.strip():
                     cursor.execute(statement.strip())
-        migrate_legacy_json_columns(database)
+        migrate_existing_database(database)
         database.commit()
     finally:
         database.close()
     app.config["DB_READY"] = True
-
-
-def _table_columns(cursor, table):
-    cursor.execute(f"SHOW COLUMNS FROM `{table}`")
-    return {row["Field"] for row in cursor.fetchall()}
-
-
-def _add_missing_columns(cursor, table, definitions):
-    columns = _table_columns(cursor, table)
-    for name, definition in definitions.items():
-        if name not in columns:
-            cursor.execute(f"ALTER TABLE `{table}` ADD COLUMN `{name}` {definition}")
-
-
-def _legacy_json_value(value):
-    if isinstance(value, str):
-        value = json.loads(value)
-    if not isinstance(value, (dict, list)):
-        raise ValueError("Legacy JSON database data has an unexpected structure.")
-    return value
-
-
-def migrate_legacy_json_columns(connection):
-    with connection.cursor() as cursor:
-        if "access" in _table_columns(cursor, "users"):
-            for name in ("quotation", "inventory", "saved", "clients", "settings"):
-                _add_missing_columns(cursor, "users", {f"can_{name}": "BOOLEAN NOT NULL DEFAULT FALSE"})
-            cursor.execute("SELECT id, access FROM users")
-            for row in cursor.fetchall():
-                access = _legacy_json_value(row["access"])
-                if not isinstance(access, dict):
-                    raise ValueError("Legacy employee access data must be an object.")
-                cursor.execute(
-                    "UPDATE users SET can_quotation=%s, can_inventory=%s, can_saved=%s, "
-                    "can_clients=%s, can_settings=%s WHERE id=%s",
-                    tuple(access.get(key) is True for key in ACCESS_KEYS) + (row["id"],),
-                )
-            cursor.execute("ALTER TABLE users DROP COLUMN access")
-
-        quotation_columns = _table_columns(cursor, "quotations")
-        if "data" in quotation_columns:
-            _add_missing_columns(cursor, "quotations", {
-                "client_id": "VARCHAR(64) NOT NULL DEFAULT ''",
-                "client_name": "VARCHAR(120) NOT NULL DEFAULT ''",
-                "contact": "VARCHAR(255) NOT NULL DEFAULT ''",
-                "address": "VARCHAR(255) NOT NULL DEFAULT ''",
-                "mobile": "VARCHAR(40) NOT NULL DEFAULT ''",
-                "designation": "VARCHAR(100) NOT NULL DEFAULT ''",
-                "payment_terms": "VARCHAR(100) NOT NULL DEFAULT ''",
-                "quotation_date": "VARCHAR(80) NOT NULL DEFAULT ''",
-                "valid_until": "VARCHAR(80) NOT NULL DEFAULT ''",
-                "saved_date": "VARCHAR(80) NOT NULL DEFAULT ''",
-                "created_by": "VARCHAR(120) NOT NULL DEFAULT ''",
-                "wholesale": "BOOLEAN NOT NULL DEFAULT FALSE",
-                "revision_request": "VARCHAR(500) NOT NULL DEFAULT ''",
-            })
-            cursor.execute("SELECT id, data FROM quotations")
-            for row in cursor.fetchall():
-                quotation = _legacy_json_value(row["data"])
-                cursor.execute(
-                    "UPDATE quotations SET client_id=%s, client_name=%s, contact=%s, address=%s, "
-                    "mobile=%s, designation=%s, payment_terms=%s, quotation_date=%s, valid_until=%s, "
-                    "saved_date=%s, created_by=%s, wholesale=%s, revision_request=%s WHERE id=%s",
-                    (
-                        str(quotation.get("clientId", "")),
-                        str(quotation.get("client", "")),
-                        str(quotation.get("contact", "")),
-                        str(quotation.get("address", "")),
-                        str(quotation.get("mobile", "")),
-                        str(quotation.get("designation", "")),
-                        str(quotation.get("payment", "")),
-                        str(quotation.get("date", "")),
-                        str(quotation.get("validUntil", "")),
-                        str(quotation.get("savedDate", "")),
-                        str(quotation.get("createdBy", "")),
-                        quotation.get("wholesale") is True,
-                        str(quotation.get("revisionRequest", "")),
-                        row["id"],
-                    ),
-                )
-                cursor.execute("DELETE FROM quotation_items WHERE quotation_id=%s", (row["id"],))
-                for index, item in enumerate(quotation.get("items", [])):
-                    cursor.execute(
-                        "INSERT INTO quotation_items "
-                        "(quotation_id, sort_order, item_id, name, brand, uom, description, quantity, unit_price, amount) "
-                        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                        (
-                            row["id"], index, str(item.get("itemId", "")), str(item.get("name", "")),
-                            str(item.get("brand", "")), str(item.get("uom", "")),
-                            str(item.get("description", "")), item.get("qty", item.get("quantity", 0)),
-                            item.get("unitPrice", item.get("price", 0)), item.get("amount", 0),
-                        ),
-                    )
-            cursor.execute("ALTER TABLE quotations DROP COLUMN data")
-
-        inventory_columns = _table_columns(cursor, "inventory_items")
-        if "data" in inventory_columns:
-            _add_missing_columns(cursor, "inventory_items", {
-                "name": "VARCHAR(200) NOT NULL DEFAULT ''",
-                "brand": "VARCHAR(200) NOT NULL DEFAULT ''",
-                "category": "VARCHAR(200) NOT NULL DEFAULT ''",
-                "supplier": "VARCHAR(200) NOT NULL DEFAULT ''",
-                "stock": "INT NOT NULL DEFAULT 0",
-                "uom": "VARCHAR(40) NOT NULL DEFAULT ''",
-                "supplier_price": "DECIMAL(14, 2) NOT NULL DEFAULT 0",
-                "retail_price": "DECIMAL(14, 2) NOT NULL DEFAULT 0",
-                "wholesale_price": "DECIMAL(14, 2) NOT NULL DEFAULT 0",
-                "special_price": "DECIMAL(14, 2) NOT NULL DEFAULT 0",
-                "retail_markup": "DECIMAL(8, 3) NOT NULL DEFAULT 0",
-                "wholesale_markup": "DECIMAL(8, 3) NOT NULL DEFAULT 0",
-                "special_markup": "DECIMAL(8, 3) NOT NULL DEFAULT 0",
-                "supplier_link": "VARCHAR(1000) NOT NULL DEFAULT ''",
-                "threshold": "INT NOT NULL DEFAULT 0",
-                "notes": "TEXT NULL",
-                "image": "LONGTEXT NULL",
-            })
-            cursor.execute("ALTER TABLE inventory_items MODIFY COLUMN image LONGTEXT NULL")
-            cursor.execute("SELECT id, data FROM inventory_items")
-            for row in cursor.fetchall():
-                item = _legacy_json_value(row["data"])
-                cursor.execute(
-                    "UPDATE inventory_items SET name=%s, brand=%s, category=%s, supplier=%s, stock=%s, "
-                    "uom=%s, supplier_price=%s, retail_price=%s, wholesale_price=%s, special_price=%s, "
-                    "retail_markup=%s, wholesale_markup=%s, special_markup=%s, supplier_link=%s, "
-                    "threshold=%s, notes=%s, image=%s WHERE id=%s",
-                    (
-                        item.get("name", ""), item.get("brand", ""), item.get("category", ""),
-                        item.get("supplier", ""), item.get("stock", 0), item.get("uom", ""),
-                        item.get("supplierPrice", 0), item.get("retailPrice", 0),
-                        item.get("wholesalePrice", 0), item.get("specialPrice", 0),
-                        item.get("retailMarkup", 0), item.get("wholesaleMarkup", 0),
-                        item.get("specialMarkup", 0), item.get("supplierLink", ""),
-                        item.get("threshold", 0), item.get("notes", ""), item.get("image", ""), row["id"],
-                    ),
-                )
-            cursor.execute("ALTER TABLE inventory_items MODIFY COLUMN notes TEXT NOT NULL")
-            cursor.execute("ALTER TABLE inventory_items MODIFY COLUMN image LONGTEXT NOT NULL")
-            cursor.execute("ALTER TABLE inventory_items DROP COLUMN data")
-
-        client_columns = _table_columns(cursor, "clients")
-        if "data" in client_columns:
-            _add_missing_columns(cursor, "clients", {
-                "address": "VARCHAR(255) NOT NULL DEFAULT ''",
-                "mobile": "VARCHAR(40) NOT NULL DEFAULT ''",
-                "designation": "VARCHAR(100) NOT NULL DEFAULT ''",
-                "payment_terms": "VARCHAR(100) NOT NULL DEFAULT ''",
-                "quotation_count": "INT NOT NULL DEFAULT 0",
-            })
-            cursor.execute("SELECT id, data FROM clients")
-            for row in cursor.fetchall():
-                client = _legacy_json_value(row["data"])
-                cursor.execute(
-                    "UPDATE clients SET address=%s, mobile=%s, designation=%s, payment_terms=%s, "
-                    "quotation_count=%s WHERE id=%s",
-                    (
-                        client.get("address", ""), client.get("mobile", ""),
-                        client.get("designation", ""), client.get("paymentTerms", ""),
-                        client.get("quotations", 0), row["id"],
-                    ),
-                )
-                cursor.execute("DELETE FROM client_purchased_items WHERE client_id=%s", (row["id"],))
-                for index, item in enumerate(client.get("purchased", [])):
-                    cursor.execute(
-                        "INSERT INTO client_purchased_items (client_id, sort_order, item, quantity) "
-                        "VALUES (%s,%s,%s,%s)",
-                        (row["id"], index, str(item.get("item", "")), str(item.get("qty", ""))),
-                    )
-            cursor.execute("ALTER TABLE clients DROP COLUMN data")
 
 
 def normalized_access(raw):
@@ -283,8 +255,6 @@ def normalized_access(raw):
             raw = json.loads(raw)
         except (TypeError, json.JSONDecodeError):
             raw = {}
-    if isinstance(raw, dict) and any(f"can_{key}" in raw for key in ACCESS_KEYS):
-        return {key: raw.get(f"can_{key}") in (True, 1) for key in ACCESS_KEYS}
     raw = raw if isinstance(raw, dict) else {}
     return {key: raw.get(key) is True for key in ACCESS_KEYS}
 
@@ -367,52 +337,10 @@ def validate_quotation(data):
         or total < 0
     ):
         return None
-    quotation_text_fields = {
-        "client": 120, "company": 120, "contact": 255, "address": 255, "mobile": 40,
-        "designation": 100, "payment": 100, "date": 80, "validUntil": 80,
-        "savedDate": 80, "createdBy": 120, "revisionRequest": 500,
-    }
-    if any(
-        key in quotation
-        and (not isinstance(quotation[key], str) or len(quotation[key]) > maximum)
-        for key, maximum in quotation_text_fields.items()
-    ):
-        return None
-    client_id = quotation.get("clientId", "")
-    if not isinstance(client_id, (str, int)) or isinstance(client_id, bool) or len(str(client_id)) > 64:
-        return None
-    if "wholesale" in quotation and not isinstance(quotation["wholesale"], bool):
-        return None
-    item_fields = {
-        "itemId": ("itemId", 64),
-        "name": ("name", 200),
-        "brand": ("brand", 200),
-        "uom": ("uom", 40),
-        "description": ("description", 500),
-    }
-    normalized_items = []
-    for item in items:
-        normalized_item = {}
-        for target, (source, maximum) in item_fields.items():
-            value = item.get(source, "")
-            if not isinstance(value, str) or len(value) > maximum:
-                return None
-            normalized_item[target] = value
-        try:
-            quantity = float(item.get("qty", item.get("quantity", 0)))
-            unit_price = float(item.get("unitPrice", item.get("price", 0)))
-            amount = float(item.get("amount", quantity * unit_price))
-        except (TypeError, ValueError, OverflowError):
-            return None
-        if any(not math.isfinite(value) or value < 0 for value in (quantity, unit_price, amount)):
-            return None
-        normalized_item.update({"qty": quantity, "unitPrice": unit_price, "amount": amount})
-        normalized_items.append(normalized_item)
     quotation["id"] = quotation_id.strip()
     quotation["quotationNo"] = str(quotation_no).strip()
     quotation["status"] = status
     quotation["total"] = round(total, 2)
-    quotation["items"] = normalized_items
     return quotation
 
 
@@ -444,25 +372,16 @@ def validate_inventory(data):
             return None
         if any(
             not isinstance(item.get(key, ""), str) or len(item.get(key, "")) > maximum
-            for key, maximum in (
-                ("brand", 200), ("category", 200), ("supplier", 200), ("uom", 40),
-                ("supplierLink", 1000), ("notes", 65535), ("image", 1_000_000),
-            )
+            for key, maximum in (("brand", 200), ("category", 200), ("supplier", 200), ("uom", 40))
         ):
             return None
-        for key in (
-            "supplierPrice", "retailPrice", "wholesalePrice", "specialPrice",
-            "retailMarkup", "wholesaleMarkup", "specialMarkup",
-        ):
+        for key in ("supplierPrice", "retailPrice", "wholesalePrice", "specialPrice"):
             try:
                 price = float(item.get(key, 0))
             except (TypeError, ValueError, OverflowError):
                 return None
             if not math.isfinite(price) or price < 0:
                 return None
-        threshold = item.get("threshold", 0)
-        if not isinstance(threshold, int) or isinstance(threshold, bool) or threshold < 0:
-            return None
         ids.add(item_id)
         skus.add(sku.casefold())
         normalized_items.append(dict(item))
@@ -487,89 +406,13 @@ def validate_inventory(data):
     return {"items": normalized_items, "suppliers": normalized_suppliers}
 
 
-def quotation_from_row(row, items):
-    return {
-        "id": row["id"],
-        "quotationNo": row["quotation_no"],
-        "clientId": row["client_id"],
-        "client": row["client_name"],
-        "company": row["company"],
-        "contact": row["contact"],
-        "address": row["address"],
-        "mobile": row["mobile"],
-        "designation": row["designation"],
-        "payment": row["payment_terms"],
-        "date": row["quotation_date"],
-        "validUntil": row["valid_until"],
-        "savedDate": row["saved_date"],
-        "createdBy": row["created_by"] or "Workspace user",
-        "status": row["status"],
-        "wholesale": bool(row["wholesale"]),
-        "revisionRequest": row["revision_request"],
-        "total": float(row["total"]),
-        "items": [
-            {
-                "itemId": item["item_id"],
-                "name": item["name"],
-                "brand": item["brand"],
-                "uom": item["uom"],
-                "description": item["description"],
-                "qty": float(item["quantity"]),
-                "unitPrice": float(item["unit_price"]),
-                "amount": float(item["amount"]),
-            }
-            for item in items
-        ],
-    }
-
-
-def quotation_values(quotation):
-    return (
-        quotation.get("clientId", ""),
-        str(quotation.get("client", ""))[:120],
-        str(quotation.get("contact", ""))[:255],
-        str(quotation.get("address", ""))[:255],
-        str(quotation.get("mobile", ""))[:40],
-        str(quotation.get("designation", ""))[:100],
-        str(quotation.get("payment", ""))[:100],
-        str(quotation.get("date", ""))[:80],
-        str(quotation.get("validUntil", ""))[:80],
-        str(quotation.get("savedDate", ""))[:80],
-        str(quotation.get("createdBy", ""))[:120],
-        quotation.get("wholesale") is True,
-        str(quotation.get("revisionRequest", ""))[:500],
-    )
-
-
-def save_quotation_items(cursor, quotation_id, items):
-    cursor.execute("DELETE FROM quotation_items WHERE quotation_id=%s", (quotation_id,))
-    for index, item in enumerate(items):
-        cursor.execute(
-            "INSERT INTO quotation_items "
-            "(quotation_id, sort_order, item_id, name, brand, uom, description, quantity, unit_price, amount) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-            (
-                quotation_id,
-                index,
-                str(item.get("itemId", ""))[:64],
-                str(item.get("name", ""))[:200],
-                str(item.get("brand", ""))[:200],
-                str(item.get("uom", ""))[:40],
-                str(item.get("description", ""))[:500],
-                item.get("qty", item.get("quantity", 0)),
-                item.get("unitPrice", item.get("price", 0)),
-                item.get("amount", 0),
-            ),
-        )
-
-
-def load_quotation_items(cursor, quotation_id):
-    cursor.execute(
-        "SELECT item_id, name, brand, uom, description, quantity, unit_price, amount "
-        "FROM quotation_items WHERE quotation_id=%s ORDER BY sort_order, id",
-        (quotation_id,),
-    )
-    return cursor.fetchall()
+def quotation_from_row(row):
+    data = row["data"]
+    if isinstance(data, str):
+        data = json.loads(data)
+    if not isinstance(data, dict):
+        raise ValueError("Stored quotation data must be a JSON object.")
+    return data
 
 
 def landing_page(user):
@@ -645,6 +488,8 @@ def sql_literal(value):
         return "1" if value else "0"
     if isinstance(value, (int, float)):
         return str(value)
+    if isinstance(value, (dict, list)):
+        value = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
     if isinstance(value, bytes):
         return "X'" + value.hex() + "'"
     if hasattr(value, "isoformat"):
@@ -663,18 +508,21 @@ def export_database_sql():
     connection = connect()
     try:
         statements = [
-            "-- Complete Colorways MySQL backup: schema and all current database records.",
-            "-- Import from Command Prompt with: mysql -u USER -p < colorways-database.sql",
-            "-- Importing this file replaces the listed tables in the selected database.",
+            "-- Colorways database backup. Import with: mysql -u USER -p < this-file",
             "SET NAMES utf8mb4;",
             f"CREATE DATABASE IF NOT EXISTS `{DB_NAME}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;",
             f"USE `{DB_NAME}`;",
-            *[f"DROP TABLE IF EXISTS `{table}`;" for table in DATABASE_DROP_ORDER],
-            DATABASE_SCHEMA.read_text(encoding="utf-8"),
+            read_database_schema(),
         ]
         with connection.cursor() as cursor:
-            for table in DATABASE_TABLES:
-                statements.append(f"-- Current records from `{table}`.")
+            for table in (
+                "users",
+                "quotations",
+                "inventory_items",
+                "inventory_suppliers",
+                "clients",
+                "client_purchased_items",
+            ):
                 cursor.execute(f"SELECT * FROM `{table}`")
                 columns = [item[0] for item in cursor.description]
                 names = ", ".join(f"`{name}`" for name in columns)
@@ -753,10 +601,7 @@ def employees():
         connection = connect()
         try:
             with connection.cursor() as cursor:
-                cursor.execute(
-                    "SELECT id, name, email, role, can_quotation, can_inventory, can_saved, "
-                    "can_clients, can_settings FROM users WHERE role='employee' ORDER BY name"
-                )
+                cursor.execute("SELECT id, name, email, role, access FROM users WHERE role='employee' ORDER BY name")
                 rows = cursor.fetchall()
         finally:
             connection.close()
@@ -779,10 +624,8 @@ def employees():
     try:
         with connection.cursor() as cursor:
             cursor.execute(
-                "INSERT INTO users "
-                "(id, name, email, password_hash, role, can_quotation, can_inventory, can_saved, can_clients, can_settings) "
-                "VALUES (%s,%s,%s,%s,'employee',%s,%s,%s,%s,%s)",
-                (user_id, name, email, generate_password_hash(password), *(access[key] for key in ACCESS_KEYS)),
+                "INSERT INTO users (id, name, email, password_hash, role, access) VALUES (%s,%s,%s,%s,'employee',%s)",
+                (user_id, name, email, generate_password_hash(password), json.dumps(access)),
             )
         connection.commit()
     except IntegrityError:
@@ -802,11 +645,7 @@ def update_employee_access(user_id):
     connection = connect()
     try:
         with connection.cursor() as cursor:
-            cursor.execute(
-                "UPDATE users SET can_quotation=%s, can_inventory=%s, can_saved=%s, "
-                "can_clients=%s, can_settings=%s WHERE id=%s AND role='employee'",
-                tuple(access[key] for key in ACCESS_KEYS) + (user_id,),
-            )
+            cursor.execute("UPDATE users SET access=%s WHERE id=%s AND role='employee'", (json.dumps(access), user_id))
             if cursor.rowcount != 1:
                 connection.rollback()
                 return error("Employee not found.", 404)
@@ -842,15 +681,11 @@ def list_quotations():
     connection = connect()
     try:
         with connection.cursor() as cursor:
-            cursor.execute("SELECT * FROM quotations ORDER BY saved_at DESC, created_at DESC")
+            cursor.execute("SELECT data FROM quotations ORDER BY saved_at DESC, created_at DESC")
             rows = cursor.fetchall()
-            quotations = [
-                quotation_from_row(row, load_quotation_items(cursor, row["id"]))
-                for row in rows
-            ]
     finally:
         connection.close()
-    return jsonify({"quotations": quotations})
+    return jsonify({"quotations": [quotation_from_row(row) for row in rows]})
 
 
 @app.post("/api/quotations")
@@ -867,10 +702,8 @@ def create_quotation():
         with connection.cursor() as cursor:
             cursor.execute(
                 "INSERT INTO quotations "
-                "(id, quotation_no, created_by_user_id, company, status, total, client_id, client_name, "
-                "contact, address, mobile, designation, payment_terms, quotation_date, valid_until, saved_date, "
-                "created_by, wholesale, revision_request) "
-                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                "(id, quotation_no, created_by_user_id, company, status, total, data) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s)",
                 (
                     quotation["id"],
                     quotation["quotationNo"],
@@ -878,10 +711,10 @@ def create_quotation():
                     str(quotation.get("company") or quotation.get("client") or "Client")[:120],
                     quotation["status"],
                     quotation["total"],
-                    *quotation_values(quotation),
+                    json.dumps(quotation, ensure_ascii=False),
                 ),
             )
-            save_quotation_items(cursor, quotation["id"], quotation["items"])
+            adjust_client_quotation_count(cursor, quotation.get("clientId"), 1)
         connection.commit()
     except IntegrityError:
         connection.rollback()
@@ -902,26 +735,29 @@ def update_quotation(quotation_id):
     connection = connect()
     try:
         with connection.cursor() as cursor:
-            cursor.execute("SELECT created_by FROM quotations WHERE id = %s", (quotation_id,))
+            cursor.execute("SELECT data FROM quotations WHERE id = %s", (quotation_id,))
             row = cursor.fetchone()
             if not row:
                 return error("Quotation not found.", 404)
-            quotation["createdBy"] = row["created_by"] or "Workspace user"
+            original = quotation_from_row(row)
+            quotation["createdBy"] = original.get("createdBy", "Workspace user")
+            old_client_id = original.get("clientId")
+            new_client_id = quotation.get("clientId")
             cursor.execute(
                 "UPDATE quotations SET quotation_no=%s, company=%s, status=%s, total=%s, "
-                "client_id=%s, client_name=%s, contact=%s, address=%s, mobile=%s, designation=%s, "
-                "payment_terms=%s, quotation_date=%s, valid_until=%s, saved_date=%s, created_by=%s, "
-                "wholesale=%s, revision_request=%s, saved_at=CURRENT_TIMESTAMP WHERE id=%s",
+                "saved_at=CURRENT_TIMESTAMP, data=%s WHERE id=%s",
                 (
                     quotation["quotationNo"],
                     str(quotation.get("company") or quotation.get("client") or "Client")[:120],
                     quotation["status"],
                     quotation["total"],
-                    *quotation_values(quotation),
+                    json.dumps(quotation, ensure_ascii=False),
                     quotation_id,
                 ),
             )
-            save_quotation_items(cursor, quotation_id, quotation["items"])
+            if str(old_client_id or "") != str(new_client_id or ""):
+                adjust_client_quotation_count(cursor, old_client_id, -1)
+                adjust_client_quotation_count(cursor, new_client_id, 1)
         connection.commit()
     except IntegrityError:
         connection.rollback()
@@ -953,18 +789,18 @@ def update_quotation_details(quotation_id):
     connection = connect()
     try:
         with connection.cursor() as cursor:
-            cursor.execute("SELECT * FROM quotations WHERE id = %s", (quotation_id,))
+            cursor.execute("SELECT data FROM quotations WHERE id = %s", (quotation_id,))
             row = cursor.fetchone()
             if not row:
                 return error("Quotation not found.", 404)
-            quotation = quotation_from_row(row, load_quotation_items(cursor, quotation_id))
+            quotation = quotation_from_row(row)
             if status is not None:
                 quotation["status"] = status
             if revision_request is not None:
                 quotation["revisionRequest"] = revision_request
             cursor.execute(
-                "UPDATE quotations SET status=%s, revision_request=%s WHERE id=%s",
-                (quotation.get("status", "Not Ordered"), quotation.get("revisionRequest", ""), quotation_id),
+                "UPDATE quotations SET status=%s, data=%s WHERE id=%s",
+                (quotation.get("status", "Not Ordered"), json.dumps(quotation, ensure_ascii=False), quotation_id),
             )
         connection.commit()
     finally:
@@ -980,8 +816,15 @@ def delete_quotation(quotation_id):
     connection = connect()
     try:
         with connection.cursor() as cursor:
+            cursor.execute("SELECT data FROM quotations WHERE id = %s", (quotation_id,))
+            row = cursor.fetchone()
+            if not row:
+                return error("Quotation not found.", 404)
+            quotation = quotation_from_row(row)
             cursor.execute("DELETE FROM quotations WHERE id = %s", (quotation_id,))
             deleted = cursor.rowcount
+            if deleted:
+                adjust_client_quotation_count(cursor, quotation.get("clientId"), -1)
         connection.commit()
     finally:
         connection.close()
@@ -1010,16 +853,14 @@ def validate_client(data):
         return None
     if public_id is not None and (not isinstance(public_id, (str, int)) or len(str(public_id)) > 32):
         return None
-
-    limits = {
+    for key, maximum in {
         "name": 120,
         "company": 120,
         "address": 255,
         "mobile": 40,
         "designation": 100,
         "paymentTerms": 100,
-    }
-    for key, maximum in limits.items():
+    }.items():
         value = client.get(key, "")
         if not isinstance(value, str) or len(value.strip()) > maximum:
             return None
@@ -1027,10 +868,11 @@ def validate_client(data):
     if not client["name"] or not client["company"] or not client["address"]:
         return None
     purchased = client.get("purchased", [])
-    if not isinstance(purchased, list) or len(purchased) > 1000 or any(not isinstance(item, dict) for item in purchased):
+    if not isinstance(purchased, list) or len(purchased) > 1000:
         return None
     if any(
-        not isinstance(item.get("item", ""), str)
+        not isinstance(item, dict)
+        or not isinstance(item.get("item", ""), str)
         or len(item.get("item", "")) > 255
         or not isinstance(item.get("qty", ""), (str, int, float))
         or len(str(item.get("qty", ""))) > 120
@@ -1072,27 +914,6 @@ def next_client_id(connection):
     return str(int(row["max_client_id"] or 0) + 1)
 
 
-def insert_client(connection, client):
-    with connection.cursor() as cursor:
-        cursor.execute(
-            "INSERT INTO clients "
-            "(id, client_id, name, company, address, mobile, designation, payment_terms, quotation_count) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-            (
-                client["id"],
-                client["clientId"],
-                client["name"],
-                client["company"],
-                client["address"],
-                client["mobile"],
-                client["designation"],
-                client["paymentTerms"],
-                client["quotations"],
-            ),
-        )
-        save_client_purchased_items(cursor, client["id"], client["purchased"])
-
-
 def save_client_purchased_items(cursor, client_id, purchased):
     cursor.execute("DELETE FROM client_purchased_items WHERE client_id=%s", (client_id,))
     for index, item in enumerate(purchased):
@@ -1100,6 +921,21 @@ def save_client_purchased_items(cursor, client_id, purchased):
             "INSERT INTO client_purchased_items (client_id, sort_order, item, quantity) VALUES (%s,%s,%s,%s)",
             (client_id, index, str(item.get("item", "")), str(item.get("qty", ""))),
         )
+
+
+def insert_client(connection, client):
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO clients "
+            "(id, client_id, name, company, address, mobile, designation, payment_terms, quotation_count) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            (
+                client["id"], client["clientId"], client["name"], client["company"],
+                client["address"], client["mobile"], client["designation"],
+                client["paymentTerms"], client["quotations"],
+            ),
+        )
+        save_client_purchased_items(cursor, client["id"], client["purchased"])
 
 
 @app.route("/api/clients", methods=["GET", "POST"])
@@ -1134,7 +970,7 @@ def clients():
         return error("Provide a valid client record.", 400)
     connection = connect()
     try:
-        if not client.get("clientId"):
+        if not client["clientId"]:
             client["clientId"] = next_client_id(connection)
         insert_client(connection, client)
         connection.commit()
@@ -1162,23 +998,19 @@ def update_client(client_id):
         with connection.cursor() as cursor:
             cursor.execute(
                 "UPDATE clients SET client_id=%s, name=%s, company=%s, address=%s, mobile=%s, "
-                "designation=%s, payment_terms=%s, quotation_count=%s "
+                "designation=%s, payment_terms=%s "
                 "WHERE id=%s AND archived_at IS NULL",
                 (
-                    client["clientId"],
-                    client["name"],
-                    client["company"],
-                    client["address"],
-                    client["mobile"],
-                    client["designation"],
-                    client["paymentTerms"],
-                    client["quotations"],
+                    client["clientId"], client["name"], client["company"], client["address"],
+                    client["mobile"], client["designation"], client["paymentTerms"],
                     client_id,
                 ),
             )
             updated = cursor.rowcount
             if updated:
                 save_client_purchased_items(cursor, client_id, client["purchased"])
+                cursor.execute("SELECT quotation_count FROM clients WHERE id=%s", (client_id,))
+                client["quotations"] = cursor.fetchone()["quotation_count"]
         connection.commit()
     except IntegrityError:
         connection.rollback()
@@ -1219,7 +1051,10 @@ def restore_client(client_id):
     connection = connect()
     try:
         with connection.cursor() as cursor:
-            cursor.execute("UPDATE clients SET archived_at=NULL WHERE id=%s AND archived_at IS NOT NULL", (client_id,))
+            cursor.execute(
+                "UPDATE clients SET archived_at=NULL WHERE id=%s AND archived_at IS NOT NULL",
+                (client_id,),
+            )
             restored = cursor.rowcount
         connection.commit()
     finally:
@@ -1237,7 +1072,10 @@ def permanently_delete_client(client_id):
     connection = connect()
     try:
         with connection.cursor() as cursor:
-            cursor.execute("DELETE FROM clients WHERE id=%s AND archived_at IS NOT NULL", (client_id,))
+            cursor.execute(
+                "DELETE FROM clients WHERE id=%s AND archived_at IS NOT NULL",
+                (client_id,),
+            )
             deleted = cursor.rowcount
         connection.commit()
     finally:
@@ -1305,35 +1143,12 @@ def inventory_user(require_write=False):
 
 def inventory_from_connection(connection):
     with connection.cursor() as cursor:
-        cursor.execute("SELECT * FROM inventory_items ORDER BY sort_order, id")
+        cursor.execute("SELECT data FROM inventory_items ORDER BY sort_order, id")
         items = cursor.fetchall()
         cursor.execute("SELECT id, name FROM inventory_suppliers ORDER BY name")
         suppliers = cursor.fetchall()
     return {
-        "items": [
-            {
-                "id": item["id"],
-                "name": item["name"],
-                "brand": item["brand"],
-                "sku": item["sku"],
-                "category": item["category"],
-                "supplier": item["supplier"],
-                "stock": item["stock"],
-                "uom": item["uom"],
-                "supplierPrice": float(item["supplier_price"]),
-                "retailPrice": float(item["retail_price"]),
-                "wholesalePrice": float(item["wholesale_price"]),
-                "specialPrice": float(item["special_price"]),
-                "retailMarkup": float(item["retail_markup"]),
-                "wholesaleMarkup": float(item["wholesale_markup"]),
-                "specialMarkup": float(item["special_markup"]),
-                "supplierLink": item["supplier_link"],
-                "threshold": item["threshold"],
-                "notes": item["notes"],
-                "image": item["image"],
-            }
-            for item in items
-        ],
+        "items": [json.loads(item["data"]) if isinstance(item["data"], str) else item["data"] for item in items],
         "suppliers": suppliers,
     }
 
@@ -1344,20 +1159,8 @@ def replace_inventory(connection, inventory):
         cursor.execute("DELETE FROM inventory_suppliers")
         for index, item in enumerate(inventory["items"]):
             cursor.execute(
-                "INSERT INTO inventory_items "
-                "(id, sku, sort_order, name, brand, category, supplier, stock, uom, supplier_price, "
-                "retail_price, wholesale_price, special_price, retail_markup, wholesale_markup, "
-                "special_markup, supplier_link, threshold, notes, image) "
-                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                (
-                    item["id"], item["sku"].strip(), index, item["name"], item.get("brand", ""),
-                    item.get("category", ""), item.get("supplier", ""), item["stock"],
-                    item.get("uom", ""), item.get("supplierPrice", 0), item.get("retailPrice", 0),
-                    item.get("wholesalePrice", 0), item.get("specialPrice", 0), item.get("retailMarkup", 0),
-                    item.get("wholesaleMarkup", 0), item.get("specialMarkup", 0),
-                    item.get("supplierLink", ""), item.get("threshold", 0), item.get("notes", ""),
-                    item.get("image", ""),
-                ),
+                "INSERT INTO inventory_items (id, sku, sort_order, data) VALUES (%s, %s, %s, %s)",
+                (item["id"], item["sku"].strip(), index, json.dumps(item, ensure_ascii=False)),
             )
         for supplier in inventory["suppliers"]:
             cursor.execute(
@@ -1440,10 +1243,8 @@ def create_admin():
     try:
         with connection.cursor() as cursor:
             cursor.execute(
-                "INSERT INTO users "
-                "(id,name,email,password_hash,role,can_quotation,can_inventory,can_saved,can_clients,can_settings) "
-                "VALUES (%s,%s,%s,%s,'admin',%s,%s,%s,%s,%s)",
-                (user_id, name, email, generate_password_hash(password), *(True for _ in ACCESS_KEYS)),
+                "INSERT INTO users (id,name,email,password_hash,role,access) VALUES (%s,%s,%s,%s,'admin',%s)",
+                (user_id, name, email, generate_password_hash(password), json.dumps({key: True for key in ACCESS_KEYS})),
             )
         connection.commit()
     except IntegrityError:

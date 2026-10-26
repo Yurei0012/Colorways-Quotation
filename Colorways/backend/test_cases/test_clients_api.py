@@ -75,7 +75,7 @@ class ClientCursor:
                 record["archived"] = False
                 self.rowcount = 1
         elif statement.startswith("UPDATE clients"):
-            public_id, name, company, address, mobile, designation, payment_terms, quotation_count, client_id = parameters
+            public_id, name, company, address, mobile, designation, payment_terms, client_id = parameters
             if client_id in self.database.records:
                 self.database.records[client_id].update({
                     "client_id": public_id,
@@ -85,9 +85,11 @@ class ClientCursor:
                     "mobile": mobile,
                     "designation": designation,
                     "payment_terms": payment_terms,
-                    "quotation_count": quotation_count,
                 })
                 self.rowcount = 1
+        elif statement.startswith("SELECT quotation_count FROM clients"):
+            record = self.database.records.get(parameters[0])
+            self.result = {"quotation_count": record["quotation_count"]} if record else None
         elif statement.startswith("DELETE FROM clients"):
             record = self.database.records.get(parameters[0])
             if record and record["archived"]:
@@ -171,9 +173,12 @@ class ClientApiTests(unittest.TestCase):
 
         updated_record = self.client_record()
         updated_record["address"] = "456 Updated Street"
+        updated_record["quotations"] = 0
         updated = self.client.put("/api/clients/client-1", json=updated_record)
         self.assertEqual(updated.status_code, 200)
         self.assertEqual(updated.get_json()["client"]["address"], "456 Updated Street")
+        self.assertEqual(updated.get_json()["client"]["quotations"], 3)
+        self.assertEqual(self.database.records["client-1"]["quotation_count"], 3)
 
         deleted = self.client.delete("/api/clients/client-1")
         self.assertEqual(deleted.status_code, 200)

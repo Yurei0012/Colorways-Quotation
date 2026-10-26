@@ -216,7 +216,7 @@
     const next = current ? { ...current, ...values } : {
       id: store.newId("c"),
       ...values,
-      clientId: String(Math.max(0, ...store.clients.map((client) => Number(client.clientId) || 0)) + 1),
+      clientId: "",
       purchased: [],
       quotations: 0,
     };
@@ -226,14 +226,15 @@
         : await window.ColorwaysClientApi.create(next);
       if (current) Object.assign(current, saved);
       else store.clients.push(saved);
-      selectedClientId = saved.id;
-      clientDialog.close();
-      renderClients();
-      toast(current ? "Client information updated." : "New client added.");
     } catch (error) {
       console.error("Could not save client information to the database.", error);
       toast(error.message || "Client could not be saved to the database.", 4500);
+      return;
     }
+    selectedClientId = current ? current.id : store.clients[store.clients.length - 1].id;
+    clientDialog.close();
+    renderClients();
+    toast(current ? "Client information updated." : "New client added.");
   }
 
   function addSelectedProducts() {
@@ -743,23 +744,21 @@
     });
   });
 
-  initFilters();
-  render();
   window.ColorwaysClientApi.list().then((records) => {
     store.clients.splice(0, store.clients.length, ...records);
-    store.saveClients();
-    if (!store.clients.some((client) => String(client.id) === String(selectedClientId))) {
-      selectedClientId = store.clients[0]?.id || "";
-    }
-    renderClients();
+    clients = store.clients;
     restoreQuotationForEdit();
+    initFilters();
+    if (!clients.some((client) => String(client.id) === String(selectedClientId))) {
+      selectedClientId = clients[0]?.id || "";
+    }
+    render();
   }).catch((error) => {
     console.error("Could not load clients from the database.", error);
-    store.clients.splice(0, store.clients.length);
-    selectedClientId = "";
-    renderClients();
-    restoreQuotationForEdit();
     toast(error.message || "Clients could not be loaded from the database.", 5000);
+    restoreQuotationForEdit();
+    initFilters();
+    render();
   });
   window.ColorwaysQuotationApi.list().then((records) => {
     savedQuotations = records;

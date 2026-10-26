@@ -29,12 +29,12 @@
     const label = (entry.record && (entry.record.name || entry.record.company || entry.record.quotationNo || entry.type)) || entry.type;
     const confirmed = window.confirm(`Delete this archived ${entry.type.toLowerCase()} permanently?`);
     if (!confirmed) return;
-    if (entry.type === "Client") {
+    if (entry.type === "Client" && window.ColorwaysClientApi) {
       try {
         await window.ColorwaysClientApi.permanentlyRemove(entry.record.id);
       } catch (error) {
-        console.error("Could not permanently remove archived client from the database.", error);
-        toast(error.message || "Archived client could not be deleted.", 4500);
+        console.error("Could not permanently remove the archived client.", error);
+        toast(error.message || "Archived client could not be permanently deleted.", 4500);
         return;
       }
     }
@@ -143,7 +143,9 @@
       return;
     }
 
-    if (button.dataset.action === "delete-archive") await deleteEntry(entry);
+    if (button.dataset.action === "delete-archive") {
+      deleteEntry(entry);
+    }
   });
 
   render();

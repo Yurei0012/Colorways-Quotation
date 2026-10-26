@@ -8,6 +8,10 @@ import app
 class QuotationDatabase:
     def __init__(self):
         self.records = {}
+        self.clients = {
+            "client-1": {"quotation_count": 3},
+            "client-2": {"quotation_count": 2},
+        }
 
 
 class QuotationCursor:
@@ -25,63 +29,26 @@ class QuotationCursor:
     def execute(self, statement, parameters=None):
         parameters = parameters or ()
         if statement.startswith("INSERT INTO quotations"):
-            (
-                quotation_id, quotation_no, user_id, company, status, total, client_id, client_name,
-                contact, address, mobile, designation, payment_terms, quotation_date, valid_until,
-                saved_date, created_by, wholesale, revision_request,
-            ) = parameters
-            self.database.records[quotation_id] = {
-                "id": quotation_id, "quotation_no": quotation_no, "created_by_user_id": user_id,
-                "company": company, "status": status, "total": total, "client_id": client_id,
-                "client_name": client_name, "contact": contact, "address": address, "mobile": mobile,
-                "designation": designation, "payment_terms": payment_terms,
-                "quotation_date": quotation_date, "valid_until": valid_until, "saved_date": saved_date,
-                "created_by": created_by, "wholesale": wholesale, "revision_request": revision_request,
-                "items": [],
-            }
+            quotation_id, _, _, _, _, _, payload = parameters
+            self.database.records[quotation_id] = {"data": payload}
             self.rowcount = 1
-        elif statement.startswith("SELECT * FROM quotations WHERE id"):
+        elif statement.startswith("SELECT data FROM quotations WHERE id"):
             self.result = self.database.records.get(parameters[0])
-        elif statement.startswith("SELECT * FROM quotations ORDER"):
+        elif statement.startswith("SELECT data FROM quotations ORDER"):
             self.result = list(self.database.records.values())
-        elif statement.startswith("SELECT created_by FROM quotations"):
-            record = self.database.records.get(parameters[0])
-            self.result = {"created_by": record["created_by"]} if record else None
-        elif statement.startswith("SELECT item_id, name, brand"):
-            self.result = self.database.records[parameters[0]]["items"]
-        elif statement.startswith("DELETE FROM quotation_items"):
-            self.database.records[parameters[0]]["items"] = []
-        elif statement.startswith("INSERT INTO quotation_items"):
-            quotation_id, _, item_id, name, brand, uom, description, quantity, unit_price, amount = parameters
-            self.database.records[quotation_id]["items"].append({
-                "item_id": item_id, "name": name, "brand": brand, "uom": uom,
-                "description": description, "quantity": quantity,
-                "unit_price": unit_price, "amount": amount,
-            })
-        elif statement.startswith("UPDATE quotations SET status"):
-            status, revision_request, quotation_id = parameters
-            record = self.database.records.get(quotation_id)
-            if record:
-                record.update({"status": status, "revision_request": revision_request})
-                self.rowcount = 1
         elif statement.startswith("UPDATE quotations"):
-            (
-                quotation_no, company, status, total, client_id, client_name, contact,
-                address, mobile, designation, payment_terms, quotation_date, valid_until,
-                saved_date, created_by, wholesale, revision_request, quotation_id,
-            ) = parameters
+            quotation_id = parameters[-1]
             if quotation_id in self.database.records:
-                record = self.database.records[quotation_id]
-                record.update({
-                    "quotation_no": quotation_no, "company": company, "status": status, "total": total,
-                    "client_id": client_id, "client_name": client_name, "contact": contact, "address": address,
-                    "mobile": mobile, "designation": designation, "payment_terms": payment_terms,
-                    "quotation_date": quotation_date, "valid_until": valid_until, "saved_date": saved_date,
-                    "created_by": created_by, "wholesale": wholesale, "revision_request": revision_request,
-                })
+                self.database.records[quotation_id] = {"data": parameters[-2]}
                 self.rowcount = 1
         elif statement.startswith("DELETE FROM quotations"):
             self.rowcount = int(self.database.records.pop(parameters[0], None) is not None)
+        elif statement.startswith("UPDATE clients SET quotation_count"):
+            change, client_id = parameters
+            client = self.database.clients.get(client_id)
+            if client:
+                client["quotation_count"] = max(client["quotation_count"] + change, 0)
+                self.rowcount = 1
 
     def fetchone(self):
         return self.result
@@ -138,6 +105,7 @@ class QuotationApiTests(unittest.TestCase):
         return {
             "id": "q-test-1",
             "quotationNo": "10001",
+            "clientId": "client-1",
             "company": "Test Company",
             "client": "Test Contact",
             "status": "Not Ordered",
@@ -150,6 +118,7 @@ class QuotationApiTests(unittest.TestCase):
         created = self.client.post("/api/quotations", json=self.quotation())
         self.assertEqual(created.status_code, 201)
         self.assertEqual(created.get_json()["quotation"]["createdBy"], "Test Admin")
+        self.assertEqual(self.database.clients["client-1"]["quotation_count"], 4)
 
         listed = self.client.get("/api/quotations")
         self.assertEqual(listed.status_code, 200)
@@ -163,9 +132,17 @@ class QuotationApiTests(unittest.TestCase):
         self.assertEqual(updated.get_json()["quotation"]["status"], "Sent")
         self.assertEqual(updated.get_json()["quotation"]["createdBy"], "Test Admin")
 
+        moved_payload = self.quotation()
+        moved_payload["clientId"] = "client-2"
+        moved = self.client.put("/api/quotations/q-test-1", json=moved_payload)
+        self.assertEqual(moved.status_code, 200)
+        self.assertEqual(self.database.clients["client-1"]["quotation_count"], 3)
+        self.assertEqual(self.database.clients["client-2"]["quotation_count"], 3)
+
         deleted = self.client.delete("/api/quotations/q-test-1")
         self.assertEqual(deleted.status_code, 200)
         self.assertEqual(self.client.get("/api/quotations").get_json()["quotations"], [])
+        self.assertEqual(self.database.clients["client-2"]["quotation_count"], 2)
 
     def test_invalid_quotation_is_rejected(self):
         response = self.client.post("/api/quotations", json={**self.quotation(), "items": []})
@@ -181,19 +158,7 @@ class QuotationApiTests(unittest.TestCase):
         self.assertEqual(listed.status_code, 200)
 
     def test_saved_only_employee_can_update_status_but_not_quote_contents(self):
-        quotation = self.quotation()
-        self.database.records["q-test-1"] = {
-            "id": quotation["id"], "quotation_no": quotation["quotationNo"],
-            "created_by_user_id": self.user["id"], "company": quotation["company"],
-            "status": quotation["status"], "total": quotation["total"], "client_id": "",
-            "client_name": quotation["client"], "contact": "", "address": "", "mobile": "",
-            "designation": "", "payment_terms": "", "quotation_date": "", "valid_until": "",
-            "saved_date": quotation["savedDate"], "created_by": "Test Admin", "wholesale": False,
-            "revision_request": "", "items": [{
-                "item_id": "", "name": "Paper", "brand": "", "uom": "",
-                "description": "", "quantity": 1, "unit_price": 250, "amount": 250,
-            }],
-        }
+        self.database.records["q-test-1"] = {"data": json.dumps(self.quotation())}
         self.user.update({"role": "employee", "access": json.dumps({"saved": True})})
 
         status_update = self.client.patch(
