@@ -3,9 +3,8 @@
 
   const app = window.Colorways;
   if (!app) return;
-  const { $, $$, icon, escapeHtml, toast, fieldError, store } = app;
+  const { $, $$, icon, escapeHtml, toast, fieldError, api, reportError } = app;
 
-  const KEYS = { items: "colorways.inventory", suppliers: "colorways.suppliers" };
   const LOW_STOCK_LIMIT = 8;
   const IMAGE_DIR = "../Images/inventory/";
   const FALLBACK_IMAGE = `${IMAGE_DIR}placeholder.svg`;
@@ -35,46 +34,13 @@
     return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${GLYPHS[name]}</svg>`;
   };
 
-  const seedItems = () => [
-    { id: "i1", name: "A4 Bondpaper 70gsm", brand: "Double A", sku: "INV-001", category: "Paper", supplier: "Shopee", stock: 24, uom: "ream", supplierPrice: 180, retailPrice: 198, wholesalePrice: 189, specialPrice: 183.6, image: `${IMAGE_DIR}bond-paper.svg` },
-    { id: "i2", name: "G2 Gel Pen 0.7mm Black", brand: "Pilot", sku: "INV-002", category: "Writing", supplier: "Shopee", stock: 18, uom: "box", supplierPrice: 72, retailPrice: 79.2, wholesalePrice: 75.6, specialPrice: 73.44, image: `${IMAGE_DIR}gel-pen.svg` },
-    { id: "i3", name: "Brother Label Tape TZe-231", brand: "Brother", sku: "INV-003", category: "Labels & Tape", supplier: "Lazada", stock: 0, uom: "pc", supplierPrice: 389, retailPrice: 427.9, wholesalePrice: 408.45, specialPrice: 396.78, image: `${IMAGE_DIR}label-tape.svg` },
-    { id: "i4", name: "Mongol #2 Pencil (Box of 12)", brand: "Faber-Castell", sku: "INV-004", category: "Writing", supplier: "Local Supplier", stock: 5, uom: "box", supplierPrice: 96, retailPrice: 105.6, wholesalePrice: 100.8, specialPrice: 97.92, image: `${IMAGE_DIR}pencils.svg` },
-    { id: "i5", name: "Epson 003 Ink Black 65ml", brand: "Epson", sku: "INV-005", category: "Ink & Toner", supplier: "Shopee", stock: 7, uom: "pc", supplierPrice: 285, retailPrice: 313.5, wholesalePrice: 299.25, specialPrice: 290.7, image: `${IMAGE_DIR}ink-bottle.svg` },
-    { id: "i6", name: "Manila Folder Long (100s)", brand: "Best Buy", sku: "INV-006", category: "Filing", supplier: "NBS Wholesale", stock: 32, uom: "pack", supplierPrice: 215, retailPrice: 236.5, wholesalePrice: 225.75, specialPrice: 219.3, image: `${IMAGE_DIR}folder.svg` },
-    { id: "i7", name: "Stapler No. 35", brand: "Max", sku: "INV-007", category: "Office Supplies", supplier: "Shopee", stock: 12, uom: "pc", supplierPrice: 145, retailPrice: 159.5, wholesalePrice: 152.25, specialPrice: 147.9, image: `${IMAGE_DIR}stapler.svg` },
-    { id: "i8", name: "Packaging Tape 48mm", brand: "Scotch", sku: "INV-009", category: "Labels & Tape", supplier: "Lazada", stock: 40, uom: "roll", supplierPrice: 38.5, retailPrice: 42.35, wholesalePrice: 40.43, specialPrice: 39.27, image: `${IMAGE_DIR}packaging-tape.svg` },
-  ];
-
-  const seedSuppliers = () => ["Shopee", "Lazada", "Local Supplier", "NBS Wholesale"].map((name, index) => ({ id: `s${index + 1}`, name }));
-
-  function readList(key, seed) {
-    try {
-      const raw = localStorage.getItem(key);
-      const value = raw ? JSON.parse(raw) : null;
-      if (Array.isArray(value)) return value;
-    } catch (_) {
-      return seed();
-    }
-    return seed();
-  }
-
-  function writeList(key, value) {
-    try {
-      localStorage.setItem(key, JSON.stringify(value));
-      return true;
-    } catch (_) {
-      return false;
-    }
-  }
-
   const number = (value) => {
     const n = Number(value);
     return Number.isFinite(n) && n >= 0 ? n : 0;
   };
 
   const normaliseItem = (raw) => ({
-    id: String(raw && raw.id ? raw.id : store.newId("i")),
+    id: String(raw && raw.id ? raw.id : ""),
     name: String((raw && raw.name) || "Untitled item"),
     brand: String((raw && raw.brand) || ""),
     sku: String((raw && raw.sku) || ""),
@@ -95,24 +61,12 @@
     image: String((raw && raw.image) || ""),
   });
 
-  const items = readList(KEYS.items, seedItems).map(normaliseItem);
-  const suppliers = readList(KEYS.suppliers, seedSuppliers)
-    .filter((supplier) => supplier && typeof supplier.name === "string" && supplier.name.trim())
-    .map((supplier) => ({ id: String(supplier.id || store.newId("s")), name: supplier.name.trim() }));
+  // Both lists come from the server (MySQL). They are filled in by load() at the bottom of this file.
+  let items = [];
+  let suppliers = [];
+  let loaded = false;
 
   const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
-
-  items.forEach((item) => {
-    if (item.supplier && !suppliers.some((supplier) => sameName(supplier.name, item.supplier))) {
-      suppliers.push({ id: store.newId("s"), name: item.supplier });
-    }
-  });
-
-  const saveItems = () => writeList(KEYS.items, items);
-  const saveSuppliers = () => writeList(KEYS.suppliers, suppliers);
-
-  saveItems();
-  saveSuppliers();
 
   const state = { query: "", supplier: "all", stock: "all", page: 1, size: 10 };
 
@@ -282,7 +236,9 @@
     if (slice.length) {
       rows.innerHTML = slice.map(rowHtml).join("");
     } else {
-      const text = items.length
+      const text = !loaded
+        ? "Loading inventory…"
+        : items.length
         ? "No items match the current search or filters."
         : "No inventory items yet. Use Add Item to create one.";
       rows.innerHTML = `<tr><td class="empty" colspan="11">${escapeHtml(text)}</td></tr>`;
@@ -399,21 +355,21 @@
     if (first) first.focus();
   }
 
-  function moveItem(id, direction) {
+  async function moveItem(id, direction) {
     const list = visible();
     const at = list.findIndex((item) => item.id === id);
     const neighbour = list[at + direction];
     if (at < 0 || !neighbour) return;
 
+    try {
+      await api.post(`/inventory/${id}/move`, { neighborId: neighbour.id });
+    } catch (error) {
+      reportError(error);
+      return;
+    }
     const from = items.indexOf(list[at]);
     const to = items.indexOf(neighbour);
     [items[from], items[to]] = [items[to], items[from]];
-
-    if (!saveItems()) {
-      [items[from], items[to]] = [items[to], items[from]];
-      toast("Couldn't save the new order. Browser storage is unavailable or full.");
-      return;
-    }
 
     const moved = findItem(id);
     const position = visible().indexOf(moved);
@@ -515,27 +471,25 @@
 
   function openDelete(item) {
     pendingDelete = item.id;
-    $("#delete-text").textContent = `${item.name} (${item.sku}) will be removed from the inventory. This can't be undone.`;
+    $("#delete-text").textContent = `${item.name} (${item.sku}) will be moved to the Archive. An administrator can restore it or delete it permanently.`;
     deleteDialog.showModal();
   }
 
-  $("#confirm-delete").addEventListener("click", () => {
+  $("#confirm-delete").addEventListener("click", async () => {
     const item = findItem(pendingDelete);
     pendingDelete = null;
     deleteDialog.close();
     if (!item) return;
 
-    const at = items.indexOf(item);
-    items.splice(at, 1);
-    if (!saveItems()) {
-      items.splice(at, 0, item);
-      toast("Couldn't delete the item. Browser storage is unavailable.");
+    try {
+      await api.del(`/inventory/${item.id}`);
+    } catch (error) {
+      reportError(error);
       return;
     }
-
-    store.addLog({ activity: "Deleted Item Inventory", module: "Inventory", detail: `Deleted ${item.name} (${item.sku}).` });
+    items.splice(items.indexOf(item), 1);
     renderAll();
-    toast(`${item.name} was deleted.`);
+    toast(`${item.name} was moved to the Archive.`);
   });
 
   let editingId = null;
@@ -766,7 +720,7 @@
     return values;
   }
 
-  itemForm.addEventListener("submit", (event) => {
+  itemForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (savingItem) return;
     const values = validateItem();
@@ -777,36 +731,32 @@
     itemMessage.hidden = true;
 
     const editing = editingId ? findItem(editingId) : null;
-    let ok;
+    const payload = { ...values, image: pendingImage || suggestImage(values.name, values.category) };
     let record;
 
-    if (editing) {
-      const snapshot = { ...editing };
-      Object.assign(editing, values, { image: pendingImage || suggestImage(values.name, values.category) });
-      record = editing;
-      ok = saveItems();
-      if (!ok) Object.assign(editing, snapshot);
-    } else {
-      record = { id: store.newId("i"), ...values, image: pendingImage || suggestImage(values.name, values.category) };
-      items.push(record);
-      ok = saveItems();
-      if (!ok) items.pop();
+    try {
+      if (editing) {
+        record = normaliseItem((await api.put(`/inventory/${editing.id}`, payload)).item);
+        items[items.indexOf(editing)] = record;
+      } else {
+        record = normaliseItem((await api.post("/inventory", payload)).item);
+        items.push(record);
+      }
+    } catch (error) {
+      savingItem = false;
+      $("#item-save").disabled = false;
+      if (error.status === 409) {
+        fieldError(fields.sku, error.message);
+        fields.sku.focus();
+      } else {
+        itemMessage.textContent = error.message;
+        itemMessage.hidden = false;
+      }
+      return;
     }
 
     savingItem = false;
     $("#item-save").disabled = false;
-
-    if (!ok) {
-      itemMessage.textContent = "Couldn't save the item. Browser storage is unavailable or full. Try a smaller image.";
-      itemMessage.hidden = false;
-      return;
-    }
-
-    store.addLog({
-      activity: editing ? "Edited Item Inventory" : "Added Item Inventory",
-      module: "Inventory",
-      detail: `${editing ? "Edited" : "Added"} ${record.name} (${record.sku}).`,
-    });
 
     itemDialog.close();
     closeReorder();
@@ -840,7 +790,7 @@
 
   supplierInput.addEventListener("input", () => fieldError(supplierInput, ""));
 
-  supplierForm.addEventListener("submit", (event) => {
+  supplierForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (savingSupplier) return;
 
@@ -859,18 +809,17 @@
     savingSupplier = true;
     $("#supplier-save").disabled = true;
 
-    const record = { id: store.newId("s"), name };
-    suppliers.push(record);
-    const ok = saveSuppliers();
+    try {
+      suppliers.push((await api.post("/suppliers", { name })).supplier);
+    } catch (error) {
+      savingSupplier = false;
+      $("#supplier-save").disabled = false;
+      fieldError(supplierInput, error.message);
+      return;
+    }
 
     savingSupplier = false;
     $("#supplier-save").disabled = false;
-
-    if (!ok) {
-      suppliers.pop();
-      fieldError(supplierInput, "Couldn't save the supplier. Browser storage is unavailable or full.");
-      return;
-    }
 
     renderSupplierControls();
     fields.supplier.value = name;
@@ -890,6 +839,20 @@
     el.innerHTML = glyph(el.dataset.glyph, el.closest(".reorder-menu") ? 14 : el.closest(".modal") ? 16 : 20);
   });
 
+  async function load() {
+    try {
+      const [inv, sup] = await Promise.all([api.get("/inventory"), api.get("/suppliers")]);
+      items = inv.items.map(normaliseItem);
+      suppliers = sup.suppliers;
+    } catch (error) {
+      reportError(error);
+    }
+    loaded = true;
+    renderSupplierControls();
+    renderAll();
+  }
+
   renderSupplierControls();
   renderAll();
+  load();
 })();

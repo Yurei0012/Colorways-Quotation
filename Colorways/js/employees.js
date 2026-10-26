@@ -4,7 +4,7 @@
 
   const app = window.Colorways;
   if (!app) return; // app.js bailed out because nobody is signed in
-  const { $, $$, icon, escapeHtml, toast, store, ACCESS, accessMenu } = app;
+  const { $, $$, icon, escapeHtml, toast, api, reportError, ACCESS, accessMenu } = app;
 
   const MASK = "••••••••••••••";
 
@@ -18,7 +18,10 @@
   let query = "";
   let pendingDelete = null;
 
-  const findEmployee = (id) => store.employees.find((e) => e.id === id);
+  let employees = [];
+  let loaded = false;
+  const passwords = new Map(); // employee id -> password text fetched from the server on request
+  const findEmployee = (id) => employees.find((e) => e.id === id);
   const sameAccess = (a, b) => ACCESS.every(({ key }) => Boolean(a[key]) === Boolean(b[key]));
 
   /* ---------- Rendering ---------- */
@@ -35,7 +38,7 @@
         <td>${escapeHtml(emp.email)}</td>
         <td>
           <span class="pw">
-            <span class="pw__text">${shown ? escapeHtml(emp.password) : MASK}</span>
+            <span class="pw__text">${shown && passwords.has(emp.id) ? escapeHtml(passwords.get(emp.id)) : MASK}</span>
             <button class="icon-btn" type="button" data-action="toggle-password" aria-pressed="${shown}" aria-label="${shown ? "Hide" : "Show"} password for ${name}">${icon(shown ? "eyeOff" : "eye", 15)}</button>
           </span>
         </td>
@@ -56,19 +59,21 @@
   }
 
   function updateCount(shown) {
-    const total = store.employees.length;
+    const total = employees.length;
     const noun = total === 1 ? "Employee" : "Employees";
     count.textContent = query.trim() ? `${shown} of ${total} ${noun}` : `${total} ${noun}`;
   }
 
   function render() {
-    const list = store.employees.filter(matches);
+    const list = employees.filter(matches);
     if (list.length) {
       tbody.innerHTML = list.map(rowHtml).join("");
     } else {
-      const text = store.employees.length
-        ? `No employees match “${query.trim()}”.`
-        : "No employees yet. Use Add Employee to create one.";
+      const text = !loaded
+        ? "Loading employees…"
+        : employees.length
+          ? `No employees match “${query.trim()}”.`
+          : "No employees yet. Use Add Employee to create one.";
       tbody.innerHTML = `<tr><td class="empty" colspan="6">${escapeHtml(text)}</td></tr>`;
     }
     updateCount(list.length);
@@ -106,7 +111,7 @@
     $$('[data-action="save"], [data-action="undo"]', tr).forEach((button) => { button.disabled = !dirty; });
   });
 
-  tbody.addEventListener("click", (event) => {
+  tbody.addEventListener("click", async (event) => {
     const button = event.target.closest("[data-action]");
     if (!button || button.disabled) return;
     const emp = findEmployee(button.closest("tr").dataset.id);
@@ -114,22 +119,32 @@
 
     switch (button.dataset.action) {
       case "toggle-password":
-        if (revealed.has(emp.id)) revealed.delete(emp.id);
-        else revealed.add(emp.id);
+        if (revealed.has(emp.id)) {
+          revealed.delete(emp.id);
+          passwords.delete(emp.id);
+        } else {
+          try {
+            passwords.set(emp.id, (await api.get(`/employees/${emp.id}/password`)).password);
+          } catch (error) {
+            reportError(error);
+            break;
+          }
+          revealed.add(emp.id);
+        }
         renderRow(emp.id, '[data-action="toggle-password"]');
         break;
 
       case "save": {
         const draft = drafts.get(emp.id);
         if (!draft) return;
-        emp.access = { ...draft };
+        try {
+          const saved = (await api.put(`/employees/${emp.id}/access`, { access: draft })).employee;
+          Object.assign(emp, saved);
+        } catch (error) {
+          reportError(error);
+          return;
+        }
         drafts.delete(emp.id);
-        store.saveEmployees();
-        store.addLog({
-          activity: "Updated Access",
-          module: "Administration",
-          detail: `Updated workspace edit access for ${emp.name}.`,
-        });
         renderRow(emp.id);
         toast(ACCESS.some(({ key }) => emp.access[key])
           ? `Access updated for ${emp.name}.`
@@ -144,29 +159,30 @@
 
       case "delete":
         pendingDelete = emp.id;
-        $("#delete-text").textContent = `${emp.name} (${emp.email}) will lose access to the workspace. This can't be undone.`;
+        $("#delete-text").textContent = `${emp.name} (${emp.email}) will lose access to the workspace. The account is moved to the Archive, where you can restore it or delete it permanently.`;
         deleteDialog.showModal();
         break;
     }
   });
 
-  $("#confirm-delete").addEventListener("click", () => {
+  $("#confirm-delete").addEventListener("click", async () => {
     deleteDialog.close();
     const emp = findEmployee(pendingDelete);
     pendingDelete = null;
     if (!emp) return;
 
-    store.employees.splice(store.employees.indexOf(emp), 1);
+    try {
+      await api.del(`/employees/${emp.id}`);
+    } catch (error) {
+      reportError(error);
+      return;
+    }
+    employees.splice(employees.indexOf(emp), 1);
     drafts.delete(emp.id);
     revealed.delete(emp.id);
-    store.saveEmployees();
-    store.addLog({
-      activity: "Deleted Employee",
-      module: "Administration",
-      detail: `Deleted the account for ${emp.name} (${emp.email}).`,
-    });
+    passwords.delete(emp.id);
     render();
-    toast(`${emp.name} was deleted.`);
+    toast(`${emp.name} was moved to the Archive.`);
   });
 
   /* ---------- Search ---------- */
@@ -180,4 +196,7 @@
 
   accessMenu.bind(tbody);
   render();
+  api.get("/employees")
+    .then((data) => { employees = data.employees; loaded = true; render(); })
+    .catch((error) => { loaded = true; render(); reportError(error); });
 })();

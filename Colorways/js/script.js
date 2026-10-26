@@ -8,32 +8,24 @@
 
   /* ---------- API stubs (replace with fetch calls) ---------- */
 
-  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const http = window.ColorwaysAPI;
 
   const api = {
-    // Prototype check lives in auth.js (administrator or a registered employee).
-    // Swap for a real request to your server. Resolves to { role } for the redirect.
+    // Real sign-in against the Flask server (MySQL accounts).
     async signIn({ account, password }) {
-      await wait(500);
-      const identity = window.ColorwaysAuth.authenticate(account, password);
-      if (!identity) throw new Error("Incorrect account or password.");
-      if (identity.restricted) {
-        // Right email and password, but an admin has left every access box unticked.
-        const restricted = new Error(window.ColorwaysAuth.RESTRICTED_MESSAGE);
-        restricted.restricted = true;
-        throw restricted;
+      try {
+        return await window.ColorwaysAuth.signIn(account, password);
+      } catch (error) {
+        if (error.restricted) {
+          const restricted = new Error(window.ColorwaysAuth.RESTRICTED_MESSAGE);
+          restricted.restricted = true;
+          throw restricted;
+        }
+        throw error;
       }
-      if (!window.ColorwaysAuth.start(identity)) {
-        throw new Error("Your browser is blocking session storage, so sign-in can't continue.");
-      }
-      return identity;
     },
-    async sendCode(/* email */) {
-      await wait(500);
-    },
-    async resetPassword(/* { email, code, password } */) {
-      await wait(700);
-    },
+    sendCode: (email) => http.post("/auth/forgot/send-code", { email }, { anonymous: true }),
+    resetPassword: ({ email, code, password }) => http.post("/auth/forgot/reset", { email, code, password }, { anonymous: true }),
   };
 
   /* ---------- Helpers ---------- */
@@ -187,7 +179,7 @@
       let redirecting = false;
       setBusy(submit, true, "Signing in…");
       try {
-        const identity = await api.signIn({ account: account.value.trim(), password: password.value });
+        await api.signIn({ account: account.value.trim(), password: password.value });
         showMessage(message, "Signed in. Redirecting…", "success");
         redirecting = true;
         window.location.href = window.ColorwaysAuth.homeFor(window.ColorwaysAuth.session());
@@ -260,10 +252,12 @@
 
       setBusy(sendCode, true, "Sending…");
       try {
-        await api.sendCode(value);
+        const result = await api.sendCode(value);
         setBusy(sendCode, false);
         startCooldown();
-        showMessage(message, `We sent a verification code to ${value}.`, "success");
+        showMessage(message, result.delivery === "console"
+          ? `If ${value} has an account, a code was created. E-mail isn't set up yet, so it was printed in the server's terminal window.`
+          : `If ${value} has an account, we sent a verification code to it.`, "success");
         code.focus();
       } catch (error) {
         setBusy(sendCode, false);
@@ -277,7 +271,7 @@
       hideMessage(message);
 
       if (!isEmail(email.value.trim())) setError(email, "Enter a valid work email.");
-      if (!/^\d{4,8}$/.test(code.value.trim())) setError(code, "Enter the verification code from your email.");
+      if (!/^\d{6}$/.test(code.value.trim())) setError(code, "Enter the verification code from your email.");
       if (newPassword.value.length < 8) setError(newPassword, "Use at least 8 characters.");
       if (confirmPassword.value !== newPassword.value) setError(confirmPassword, "Passwords don't match.");
       if ($("[aria-invalid='true']", forgotForm)) return focusFirstInvalid(forgotForm);

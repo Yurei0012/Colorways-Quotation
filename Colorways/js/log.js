@@ -4,7 +4,10 @@
 
   const app = window.Colorways;
   if (!app) return; // app.js bailed out because nobody is signed in
-  const { $, icon, escapeHtml, toast, store } = app;
+  const { $, icon, escapeHtml, toast, api, reportError } = app;
+  let logs = [];
+  let employeeTotal = 0;
+  let loaded = false;
 
   const tbody = $("#log-rows");
   const search = $("#search");
@@ -25,7 +28,7 @@
     };
   }
 
-  const findEntry = (id) => store.logs.find((entry) => entry.id === id);
+  const findEntry = (id) => logs.find((entry) => entry.id === id);
 
   function matches(entry) {
     const q = query.trim().toLowerCase();
@@ -55,18 +58,18 @@
   }
 
   function render() {
-    const list = store.logs
+    const list = logs
       .filter(matches)
       .sort((a, b) => new Date(b.at) - new Date(a.at));
 
     if (list.length) {
       tbody.innerHTML = list.map(rowHtml).join("");
     } else {
-      const text = store.logs.length ? `No activity matches “${query.trim()}”.` : "No activity recorded yet.";
+      const text = !loaded ? "Loading activity…" : logs.length ? `No activity matches “${query.trim()}”.` : "No activity recorded yet.";
       tbody.innerHTML = `<tr><td class="empty" colspan="6">${escapeHtml(text)}</td></tr>`;
     }
 
-    const total = store.employees.length;
+    const total = employeeTotal;
     count.textContent = `${total} ${total === 1 ? "Employee" : "Employees"}`;
   }
 
@@ -135,4 +138,7 @@
   });
 
   render();
+  Promise.all([api.get("/logs"), api.get("/employees")])
+    .then(([l, e]) => { logs = l.logs; employeeTotal = e.employees.length; loaded = true; render(); })
+    .catch((error) => { loaded = true; render(); reportError(error); });
 })();

@@ -894,3 +894,11 @@ textarea, select { font: inherit; color: inherit; }
 :root[data-theme="dark"] .setting__icon { color: #ff7a86; background: rgba(208, 58, 70, 0.16); }
 :root[data-theme="dark"] .switch { background: #4b525d; }
 :root[data-theme="dark"] .switch[aria-checked="true"] { background: var(--red); }
+
+/* ---------- Archive page + PDF footer ---------- */
+
+.archive-filter { width: auto; min-width: 150px; height: 38px; font-size: 13px; }
+:root[data-theme="dark"] .archive-filter { background: #171a20; }
+
+.doc-footer { margin-top: auto; padding-top: 18px; font-family: Arial, sans-serif; font-size: 9px; line-height: 1.5; color: #6b7280; }
+.doc-footer p + p { margin-top: 2px; }

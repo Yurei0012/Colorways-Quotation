@@ -5,49 +5,23 @@
   const app = window.Colorways;
   if (!app) return;
 
-  const { $, escapeHtml, toast, store } = app;
-  const QUOTATIONS_KEY = "colorways.quotations";
-  const INVENTORY_KEY = "colorways.inventory";
-  const CLIENTS_KEY = "colorways.clients.v2";
-  const PRESETS_KEY = "colorways.quotation.presets";
-  const IMAGE_DIR = "../Images/inventory/";
-  const fallbackItems = [
-    { id: "i1", name: "A4 Bondpaper 70gsm", brand: "Double A", sku: "INV-001", category: "Paper", stock: 24, uom: "ream", retailPrice: 198, wholesalePrice: 189, image: `${IMAGE_DIR}bond-paper.svg` },
-    { id: "i2", name: "G2 Gel Pen 0.7mm Black", brand: "Pilot", sku: "INV-002", category: "Writing", stock: 18, uom: "box", retailPrice: 79.2, wholesalePrice: 75.6, image: `${IMAGE_DIR}gel-pen.svg` },
-    { id: "i3", name: "Brother Label Tape TZe-231", brand: "Brother", sku: "INV-003", category: "Labels & Tape", stock: 0, uom: "pc", retailPrice: 427.9, wholesalePrice: 408.45, image: `${IMAGE_DIR}label-tape.svg` },
-    { id: "i4", name: "Mongol #2 Pencil (Box of 12)", brand: "Faber-Castell", sku: "INV-004", category: "Writing", stock: 5, uom: "box", retailPrice: 105.6, wholesalePrice: 100.8, image: `${IMAGE_DIR}pencils.svg` },
-    { id: "i5", name: "Epson 003 Ink Black 65ml", brand: "Epson", sku: "INV-005", category: "Ink & Toner", stock: 7, uom: "pc", retailPrice: 313.5, wholesalePrice: 299.25, image: `${IMAGE_DIR}ink-bottle.svg` },
-    { id: "i6", name: "Manila Folder Long (100s)", brand: "Best Buy", sku: "INV-006", category: "Filing", stock: 32, uom: "pack", retailPrice: 236.5, wholesalePrice: 225.75, image: `${IMAGE_DIR}folder.svg` },
-    { id: "i7", name: "Stapler No. 35", brand: "Max", sku: "INV-007", category: "Office Supplies", stock: 12, uom: "pc", retailPrice: 159.5, wholesalePrice: 152.25, image: `${IMAGE_DIR}stapler.svg` },
-    { id: "i8", name: "Packaging Tape 48mm", brand: "Scotch", sku: "INV-009", category: "Labels & Tape", stock: 40, uom: "roll", retailPrice: 42.35, wholesalePrice: 40.43, image: `${IMAGE_DIR}packaging-tape.svg` },
-  ];
-
+  const { $, escapeHtml, toast, api, reportError } = app;
   const text = (value) => String(value ?? "").trim();
   const esc = (value) => escapeHtml(text(value));
   const money = (value) => `₱${Number(value || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const docMoney = (value) => `P${Number(value || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const dateLong = (date) => new Intl.DateTimeFormat("en-US", { year: "numeric", month: "long", day: "numeric" }).format(date);
 
-  function readArray(key, fallback = []) {
-    try {
-      const raw = localStorage.getItem(key);
-      if (raw === null) return fallback;
-      const value = JSON.parse(raw);
-      return Array.isArray(value) ? value : fallback;
-    } catch (error) {
-      console.error(`Could not read ${key} from browser storage.`, error);
-      toast("Saved browser data could not be read. Please check this browser's storage settings.", 5000);
-      return fallback;
-    }
-  }
-
-  const inventory = readArray(INVENTORY_KEY, fallbackItems).filter((item) => item && typeof item === "object");
+  // Catalogue, clients and presets come from the server (MySQL); load() at the bottom fills them in.
+  let inventory = [];
   const selectedProductIds = new Set();
   const selectedCartIds = new Set();
   let cart = [];
-  let clients = store.clients;
+  let clients = [];
   let selectedClientId = clients[0]?.id || "";
-  let presets = readArray(PRESETS_KEY);
+  let presets = [];
+  let savedQuotation = null;   // the record the server returned for the quotation just saved
+  let footer = null;           // PDF footer chosen in Settings
   let editingClientId = null;
   let editingPresetId = null;
   let editingQuotation = null;
@@ -110,7 +84,7 @@
       const hasWholesale = item.wholesalePrice !== undefined && item.wholesalePrice !== null && text(item.wholesalePrice) !== "";
       return `<label class="product-card${selectedProductIds.has(String(item.id)) ? " is-selected" : ""}">
         <input class="product-card__check" type="checkbox" value="${id}" aria-label="Select ${esc(item.name)}"${selectedProductIds.has(String(item.id)) ? " checked" : ""}${!canEditDraft() ? " disabled" : ""}>
-        <span class="product-card__image">${image ? `<img src="${esc(image)}" alt="" loading="lazy" onerror="this.remove();this.parentElement.innerHTML='<span class=&quot;product-card__fallback&quot;>CW</span>'">` : `<span class="product-card__fallback">CW</span>`}</span>
+        <span class="product-card__image">${image ? `<img src="${esc(image)}" alt="" loading="lazy" onerror="var p=this.parentElement;this.remove();if(p)p.innerHTML='<span class=&quot;product-card__fallback&quot;>CW</span>'">` : `<span class="product-card__fallback">CW</span>`}</span>
         <span class="product-card__copy">
           <strong class="product-card__name">${esc(item.name || "Untitled item")}</strong>
           <span class="product-card__brand">${esc(item.brand || "Unbranded")} · ${esc(item.sku || "No SKU")}</span>
@@ -130,7 +104,6 @@
   }
 
   function renderClients() {
-    clients = store.clients;
     if (!clients.some((client) => String(client.id) === String(selectedClientId))) selectedClientId = clients[0]?.id || "";
     clientSelect.innerHTML = clients.length
       ? clients.map((client) => `<option value="${esc(client.id)}"${String(client.id) === String(selectedClientId) ? " selected" : ""}>${esc(client.company || client.name)} · ${esc(client.name)}</option>`).join("")
@@ -200,42 +173,30 @@
     clientForm.elements.name.focus();
   }
 
-  function saveClient(event) {
+  async function saveClient(event) {
     event.preventDefault();
     if (!clientForm.reportValidity()) return;
     const values = Object.fromEntries(["name", "company", "address", "mobile", "designation", "paymentTerms"]
       .map((key) => [key, text(clientForm.elements[key].value)]));
-    const current = editingClientId ? store.clients.find((client) => String(client.id) === String(editingClientId)) : null;
-    const duplicate = !current && store.clients.some((client) => text(client.name).toLowerCase() === values.name.toLowerCase()
-      && text(client.company).toLowerCase() === values.company.toLowerCase());
-    if (duplicate) {
-      toast("A client with this contact name and company already exists.", 4000);
-      clientForm.elements.company.focus();
-      return;
-    }
-    const next = current ? { ...current, ...values } : {
-      id: store.newId("c"),
-      ...values,
-      clientId: String(Math.max(0, ...store.clients.map((client) => Number(client.clientId) || 0)) + 1),
-      purchased: [],
-      quotations: 0,
-    };
-    const updated = current
-      ? store.clients.map((client) => String(client.id) === String(editingClientId) ? next : client)
-      : [...store.clients, next];
+    const submit = $("#client-submit");
+    submit.disabled = true;
     try {
-      localStorage.setItem(CLIENTS_KEY, JSON.stringify(updated));
+      const saved = editingClientId
+        ? (await api.put(`/clients/${editingClientId}`, values)).client
+        : (await api.post("/clients", values)).client;
+      const at = clients.findIndex((client) => String(client.id) === String(saved.id));
+      if (at >= 0) clients[at] = saved;
+      else clients.push(saved);
+      selectedClientId = saved.id;
+      clientDialog.close();
+      renderClients();
+      toast(editingClientId ? "Client information updated." : "New client added.");
     } catch (error) {
-      console.error("Could not save client information.", error);
-      toast("Client could not be saved. Browser storage may be unavailable or full.", 4500);
-      return;
+      reportError(error);
+      if (error.status === 409) clientForm.elements.company.focus();
+    } finally {
+      submit.disabled = false;
     }
-    if (current) Object.assign(current, next);
-    else store.clients.push(next);
-    selectedClientId = next.id;
-    clientDialog.close();
-    renderClients();
-    toast(current ? "Client information updated." : "New client added.");
   }
 
   function addSelectedProducts() {
@@ -295,20 +256,13 @@
     selectedProductIds.clear();
     selectedCartIds.clear();
     savedQuotationId = null;
+    savedQuotation = null;
     editingQuotation = null;
-    selectedClientId = store.clients[0]?.id || "";
+    selectedClientId = clients[0]?.id || "";
     wholesaleToggle.checked = false;
     $("#save-note").textContent = "";
     $("#save-quote").innerHTML = `<i data-icon="check" data-size="15"></i> Save quotation`;
     render();
-  }
-
-  function quoteNumber(existing) {
-    const numbers = existing.map((quotation) => String(quotation?.quotationNo || quotation?.number || "")).filter((number) => /^\d+$/.test(number)).map(Number);
-    let candidate = numbers.length ? Math.max(...numbers) + 1 : Number(String(Date.now()).slice(-10));
-    const used = new Set(numbers.map(String));
-    while (used.has(String(candidate))) candidate += 1;
-    return String(candidate);
   }
 
   function makeQuotation() {
@@ -321,8 +275,8 @@
       && text(client.company) === text(editingQuotation.company)
       && text(client.designation) === text(editingQuotation.designation);
     return {
-      quotationNo: editingQuotation?.quotationNo || quoteNumber(readArray(QUOTATIONS_KEY)),
-      id: editingQuotation?.id || store.newId("q"),
+      quotationNo: editingQuotation?.quotationNo || "DRAFT",
+      id: editingQuotation?.id || "draft",
       clientId: client.id,
       client: client.name || client.company,
       company: client.company || client.name,
@@ -356,10 +310,9 @@
     };
   }
 
-  function saveQuotation() {
+  async function saveQuotation() {
     if (saving || (savedQuotationId && !editingQuotation)) return;
-    const client = selectedClient();
-    if (!client) {
+    if (!selectedClient()) {
       toast("Select a client before saving the quotation.");
       return;
     }
@@ -370,40 +323,35 @@
     saving = true;
     updateQuoteActions();
     try {
-      const records = readArray(QUOTATIONS_KEY);
-      const quotation = makeQuotation();
-      if (editingQuotation) {
-        const recordIndex = records.findIndex((record) => record && String(record.id) === String(editingQuotation.id));
-        if (recordIndex < 0) {
-          toast("This saved quotation no longer exists. Refresh Saved Quotations and try again.", 4500);
-          return;
-        }
-        records[recordIndex] = quotation;
-      } else {
-        records.push(quotation);
-      }
-      localStorage.setItem(QUOTATIONS_KEY, JSON.stringify(records));
-      savedQuotationId = quotation.id;
+      const draft = makeQuotation();
+      const payload = {
+        clientId: draft.clientId, wholesale: draft.wholesale,
+        items: draft.items.map(({ itemId, name, brand, uom, description, qty, unitPrice }) => ({ itemId, name, brand, uom, description, qty, unitPrice })),
+      };
       const wasEditing = Boolean(editingQuotation);
+      const quotation = (wasEditing
+        ? await api.put(`/quotations/${editingQuotation.id}`, payload)
+        : await api.post("/quotations", payload)).quotation;
+      savedQuotation = quotation;
+      savedQuotationId = quotation.id;
       editingQuotation = null;
-      store.addLog({
-        activity: wasEditing ? "Quotation Updated" : "Quotation Created",
-        module: "Quotations",
-        detail: `${wasEditing ? "Updated" : "Saved"} quotation QT-${quotation.quotationNo} for ${quotation.company}.`,
-      });
       $("#save-note").textContent = `QT-${quotation.quotationNo} ${wasEditing ? "updated" : "saved"}. Open Saved Quotations to view it.`;
       $("#save-quote").innerHTML = `<i data-icon="check" data-size="15"></i> Quotation ${wasEditing ? "updated" : "saved"}`;
       selectedProductIds.clear();
       render();
       toast(`Quotation QT-${quotation.quotationNo} ${wasEditing ? "updated" : "saved"}.`);
     } catch (error) {
-      console.error("Could not save quotation.", error);
-      toast("Quotation could not be saved. Browser storage may be unavailable or full.", 4500);
+      reportError(error);
     } finally {
       saving = false;
       updateQuoteActions();
       app.hydrateIcons($("#save-quote"));
     }
+  }
+
+  function footerMarkup() {
+    if (!footer || (!footer.text && !footer.pageNumbers)) return "";
+    return `<footer class="doc-footer" style="text-align:${esc(footer.align)}">${footer.text ? `<p>${esc(footer.text)}</p>` : ""}${footer.pageNumbers ? "<p>Page 1 of 1</p>" : ""}</footer>`;
   }
 
   function documentMarkup(quotation) {
@@ -431,7 +379,7 @@
     <div class="quotation-document__total">TOTAL QUOTED PRICE: &nbsp; ${docMoney(quotation.total)}</div>
     <section class="quotation-document__terms"><strong>TERMS AND CONDITIONS:</strong><p>1. Prices quoted herein are valid for thirty (30) days from the date of this quotation unless otherwise stated.</p><p>2. Delivery lead time is 1-3 days depending on order volume, and may take up to 7 days for bulk orders.</p></section>
     <section class="quotation-document__signature"><strong>RYUJI S. FLORENDO</strong><span>COLORWAYS OFFICE AND SCHOOL SUPPLIES</span></section>
-    <p class="quotation-document__generated">*** THIS IS SYSTEM GENERATED QUOTATION ***</p>`;
+    <p class="quotation-document__generated">*** THIS IS SYSTEM GENERATED QUOTATION ***</p>${footerMarkup()}`;
   }
 
   function openPreview() {
@@ -439,29 +387,10 @@
       toast("Add items and select a client before previewing.");
       return;
     }
-    const saved = savedQuotationId && !editingQuotation
-      ? readArray(QUOTATIONS_KEY).find((record) => String(record.id) === String(savedQuotationId))
-      : null;
+    const saved = savedQuotationId && !editingQuotation ? savedQuotation : null;
     const quotation = saved || makeQuotation();
     $("#quotation-document").innerHTML = documentMarkup(quotation);
     previewDialog.showModal();
-  }
-
-  function readPresets() {
-    presets = readArray(PRESETS_KEY);
-  }
-
-  function savePresets(nextPresets) {
-    try {
-      localStorage.setItem(PRESETS_KEY, JSON.stringify(nextPresets));
-      presets = nextPresets;
-      renderPresets();
-      return true;
-    } catch (error) {
-      console.error("Could not save quotation presets.", error);
-      toast("Preset could not be saved. Browser storage may be unavailable or full.", 4500);
-      return false;
-    }
   }
 
   function renderPresets() {
@@ -486,7 +415,7 @@
     presetEditor.scrollIntoView({ block: "nearest" });
   }
 
-  function savePresetFromDraft(event) {
+  async function savePresetFromDraft(event) {
     event.preventDefault();
     if (!cart.length) {
       toast("Add quotation items before saving a preset.");
@@ -497,10 +426,14 @@
       $("#preset-name").focus();
       return;
     }
-    const preset = { id: store.newId("p"), name, items: cart.map((line) => ({ itemId: line.itemId, qty: line.qty })) };
-    if (savePresets([...presets, preset])) {
+    try {
+      const saved = (await api.post("/presets", { name, items: cart.map((line) => ({ itemId: line.itemId, qty: line.qty })) })).preset;
+      presets.push(saved);
+      renderPresets();
       $("#preset-name").value = "";
       toast(`Preset “${name}” saved.`);
+    } catch (error) {
+      reportError(error);
     }
   }
 
@@ -527,7 +460,7 @@
     else toast(`Preset “${preset.name}” applied.`);
   }
 
-  function savePresetEdit() {
+  async function savePresetEdit() {
     const preset = presets.find((entry) => entry.id === editingPresetId);
     if (!preset) return;
     const name = $("#preset-edit-name").value.trim();
@@ -546,10 +479,15 @@
       toast("Preset quantities must be whole numbers greater than zero.");
       return;
     }
-    if (savePresets(presets.map((entry) => entry.id === editingPresetId ? { ...entry, name, items } : entry))) {
+    try {
+      const saved = (await api.put(`/presets/${preset.id}`, { name, items })).preset;
+      presets = presets.map((entry) => (entry.id === saved.id ? saved : entry));
+      renderPresets();
       presetEditor.hidden = true;
       editingPresetId = null;
       toast("Preset updated.");
+    } catch (error) {
+      reportError(error);
     }
   }
 
@@ -561,13 +499,16 @@
       if (button.dataset.presetAction === "apply") applyPreset(preset);
       if (button.dataset.presetAction === "edit") editPreset(preset);
       if (button.dataset.presetAction === "delete") {
-        if (!window.confirm(`Delete the “${preset.name}” preset?`)) return;
-        savePresets(presets.filter((entry) => entry.id !== preset.id));
-        if (editingPresetId === preset.id) {
-          presetEditor.hidden = true;
-          editingPresetId = null;
-        }
-        toast("Preset deleted.");
+        if (!window.confirm(`Delete the “${preset.name}” preset? It will be moved to the Archive.`)) return;
+        api.del(`/presets/${preset.id}`).then(() => {
+          presets = presets.filter((entry) => entry.id !== preset.id);
+          renderPresets();
+          if (editingPresetId === preset.id) {
+            presetEditor.hidden = true;
+            editingPresetId = null;
+          }
+          toast("Preset deleted.");
+        }).catch((error) => reportError(error));
       }
       return;
     }
@@ -602,22 +543,14 @@
       savedQuotationId = String(quotation.id);
       wholesaleToggle.checked = Boolean(quotation.wholesale);
 
-      let client = store.clients.find((record) => String(record.id) === String(quotation.clientId));
+      let client = clients.find((record) => String(record.id) === String(quotation.clientId));
       if (!client) {
-        client = store.clients.find((record) => text(record.company).toLowerCase() === text(quotation.company).toLowerCase()
+        client = clients.find((record) => text(record.company).toLowerCase() === text(quotation.company).toLowerCase()
           && text(record.name).toLowerCase() === text(quotation.client).toLowerCase());
       }
       if (!client) {
-        client = {
-          id: `quotation-client-${quotation.id}`,
-          name: quotation.client || "Quotation client",
-          company: quotation.company || quotation.client || "",
-          address: quotation.address || "",
-          mobile: quotation.mobile || "",
-          designation: quotation.designation || "",
-          paymentTerms: quotation.payment || "",
-        };
-        store.clients.push(client);
+        client = clients[0] || { id: "" };
+        toast("The client on this quotation no longer exists. Choose another client before saving.", 5000);
       }
       selectedClientId = client.id;
       cart = quotation.items.map((item, index) => {
@@ -717,7 +650,6 @@
   $("#save-quote").addEventListener("click", saveQuotation);
   $("#preview-quote").addEventListener("click", openPreview);
   $("#manage-presets").addEventListener("click", () => {
-    readPresets();
     renderPresets();
     presetEditor.hidden = true;
     presetDialog.showModal();
@@ -738,7 +670,25 @@
     });
   });
 
-  restoreQuotationForEdit();
-  initFilters();
+  async function load() {
+    productGrid.innerHTML = `<div class="catalog-empty"><strong>Loading products…</strong></div>`;
+    try {
+      const [inv, cl, pr, ft] = await Promise.all([
+        api.get("/inventory"), api.get("/clients"), api.get("/presets"), api.get("/settings/footer"),
+      ]);
+      inventory = inv.items;
+      clients = cl.clients;
+      presets = pr.presets;
+      footer = ft.footer;
+      selectedClientId = clients[0]?.id || "";
+    } catch (error) {
+      reportError(error);
+    }
+    restoreQuotationForEdit();
+    initFilters();
+    render();
+  }
+
   render();
+  load();
 })();

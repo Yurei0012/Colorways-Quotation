@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en" data-protected data-role="admin">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Archive · Colorways Quotation System</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../css/styles.css">
+  <link rel="stylesheet" href="../css/app.css">
+  <script src="../js/theme.js"></script>
+  <script src="../js/api.js"></script>
+  <script src="../js/auth.js"></script>
+  <script src="../js/app.js" defer></script>
+  <script src="../js/archive.js" defer></script>
+</head>
+<body class="app" data-page="archive">
+
+  <aside class="sidebar" id="sidebar" aria-label="Main navigation"></aside>
+
+  <div class="shell">
+    <header class="topbar">
+      <p class="crumbs">Workspace <span>/</span> <strong>Archive</strong></p>
+      <div class="user">
+        <span class="avatar" data-user-initial aria-hidden="true"></span>
+        <span data-user-email></span>
+        <span class="badge"><i data-icon="shield" data-size="11"></i> <span data-user-badge>Admin Access</span></span>
+      </div>
+    </header>
+
+    <main class="content">
+      <div class="page-head">
+        <h1>Archive</h1>
+        <div class="search">
+          <i data-icon="search" data-size="16"></i>
+          <input id="search" type="text" placeholder="Search" aria-label="Search the archive" autocomplete="off">
+        </div>
+        <div class="select-wrap">
+          <select class="input archive-filter" id="type-filter" aria-label="Filter by type">
+            <option value="all">All types</option>
+            <option value="employee">Employees</option>
+            <option value="client">Clients</option>
+            <option value="inventory">Inventory items</option>
+            <option value="quotation">Quotations</option>
+            <option value="preset">Presets</option>
+          </select>
+        </div>
+        <p class="count" id="count" aria-live="polite"></p>
+        <div class="page-actions">
+          <button class="button button--ghost" type="button" id="empty-archive"><i data-icon="trash" data-size="14"></i> Empty archive</button>
+        </div>
+      </div>
+
+      <div class="notice">
+        <div class="notice__main">
+          <i data-icon="shield" data-size="16"></i>
+          <div>
+            <strong>Deleted items wait here</strong>
+            <p>Anything deleted in the workspace is kept in the archive. Restore it, or delete it permanently (this cannot be undone).</p>
+          </div>
+        </div>
+        <span class="notice__side"><i data-icon="lock" data-size="13"></i> Restricted section</span>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data">
+          <thead>
+            <tr>
+              <th scope="col">Type</th>
+              <th scope="col">Item</th>
+              <th scope="col">Details</th>
+              <th scope="col">Deleted by</th>
+              <th scope="col">Date and Time</th>
+              <th scope="col" class="col-center">Restore</th>
+              <th scope="col" class="col-center">Delete permanently</th>
+            </tr>
+          </thead>
+          <tbody id="archive-rows"></tbody>
+        </table>
+      </div>
+    </main>
+  </div>
+
+  <!-- Delete confirmation -->
+  <dialog class="modal" id="delete-dialog" aria-labelledby="delete-title">
+    <div class="modal__body">
+      <h2 id="delete-title">Delete permanently?</h2>
+      <p class="modal__lead" id="delete-text"></p>
+    </div>
+    <div class="modal__foot">
+      <button class="button button--ghost" type="button" data-close>Cancel</button>
+      <button class="button" type="button" id="confirm-delete">Delete</button>
+    </div>
+  </dialog>
+
+</body>
+</html>

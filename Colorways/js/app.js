@@ -46,6 +46,7 @@
     moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/>',
     arrowRight: '<path d="M5 12h14M13 6l6 6-6 6"/>',
     chevronDown: '<path d="m6 9 6 6 6-6"/>',
+    archive: '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8"/><path d="M10 12h4"/>',
     pencil: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
   };
 
@@ -75,11 +76,10 @@
     setTimeout(() => el.remove(), ms);
   }
 
-  /* ---------- Data store (localStorage, seeded with sample data) ---------- */
+  /* ---------- Workspace access ticks ---------- */
 
   // The workspaces the administrator can switch on or off for each employee, in the order the
-  // Edit Access dropdown lists them. The keys come from auth.js (which enforces them); an
-  // employee with none switched on is restricted and can't sign in.
+  // Edit Access dropdown lists them. The keys come from auth.js; the server enforces them.
   const ACCESS_LABELS = {
     quotation: "Quotation",
     inventory: "Inventory",
@@ -89,87 +89,14 @@
   };
   const ACCESS = window.ColorwaysAuth.accessKeys.map((key) => ({ key, label: ACCESS_LABELS[key] || key }));
 
-  const KEYS = { employees: "colorways.employees", logs: "colorways.logs", clients: "colorways.clients.v2" };
+  const api = window.ColorwaysAPI;
 
-  const access = (...on) => Object.fromEntries(ACCESS.map(({ key }) => [key, on.includes(key)]));
-
-  // Sample data — replace with real records from your backend.
-  const seedEmployees = () => [
-    { id: "e1", name: "Sir Brame", email: "Sirbrame@gmail.com", password: "sample-pass-1", access: access("quotation", "saved", "settings", "clients", "inventory") },
-    { id: "e2", name: "Maria Santos", email: "maria.santos@example.com", password: "sample-pass-2", access: access("quotation", "saved", "settings", "clients") },
-    { id: "e3", name: "Juan Dela Cruz", email: "juan.delacruz@example.com", password: "sample-pass-3", access: access("quotation", "saved", "settings", "inventory") },
-    { id: "e4", name: "Ana Reyes", email: "ana.reyes@example.com", password: "sample-pass-4", access: access("quotation", "saved", "settings", "clients", "inventory") },
-    { id: "e5", name: "Paolo Lim", email: "paolo.lim@example.com", password: "sample-pass-5", access: access("quotation", "saved", "settings") },
-  ];
-
-  const seedLogs = () => [
-    { id: "l1", employee: "Sir Brame", at: "2026-10-16T02:01:08+08:00", activity: "Quotation Created", module: "Quotations", detail: "Created a new quotation." },
-    { id: "l2", employee: "Maria Santos", at: "2026-10-15T21:15:54+08:00", activity: "Accessed Inventory", module: "Inventory", detail: "Opened the inventory list." },
-    { id: "l3", employee: "Juan Dela Cruz", at: "2026-10-12T21:30:12+08:00", activity: "Added Item Inventory", module: "Inventory", detail: "Added a new inventory item." },
-    { id: "l4", employee: "Ana Reyes", at: "2026-10-05T21:12:08+08:00", activity: "Edited Item Inventory", module: "Inventory", detail: "Edited an existing inventory item." },
-    { id: "l5", employee: "Sir Brame", at: "2026-09-21T23:41:08+08:00", activity: "Login", module: "Administration", detail: "Signed in to the workspace." },
-  ];
-
-  // Sample clients. `purchased` and `quotations` are filled in by the Quotation page once it
-  // exists; here they are just examples so the Clients table has something to show.
-  const seedClients = () => [
-    { id: "c1", name: "Sir Brome", company: "Brome, Food Eatery Industries", clientId: "1", address: "123 Rizal Avenue, Barangay San Jose", mobile: "0912-345-6789", purchased: [{ item: "A4 Bondpaper", qty: "3 Boxes" }], designation: "Company Owner", paymentTerms: "Cash on Delivery (COD)", quotations: 60 },
-    { id: "c2", name: "Sir Niko", company: "Brome, Food Eatery Industries", clientId: "2", address: "123 Rizal Avenue, Barangay San Jose", mobile: "0912-345-6789", purchased: [{ item: "Crayons", qty: "3-PCS" }], designation: "Company Owner", paymentTerms: "Cash on Delivery (COD)", quotations: 1 },
-    { id: "c3", name: "Sir Dayon", company: "Brome, Food Eatery Industries", clientId: "3", address: "123 Rizal Avenue, Barangay San Jose", mobile: "0912-345-6789", purchased: [{ item: "Pencil", qty: "10-PCS" }], designation: "Company Owner", paymentTerms: "Cash on Delivery (COD)", quotations: 4 },
-    { id: "c4", name: "Sir Ryzen", company: "NVIDIA", clientId: "4", address: "123 Rizal Avenue, Barangay San Jose", mobile: "0912-345-6789", purchased: [{ item: "RYZEN 5 AMD", qty: "10-PCS" }], designation: "Company Owner", paymentTerms: "Cash on Delivery (COD)", quotations: 1 },
-  ];
-
-  function load(key, seed) {
-    try {
-      const raw = localStorage.getItem(key);
-      if (raw) {
-        const value = JSON.parse(raw);
-        if (Array.isArray(value)) return value;
-      }
-    } catch (_) { /* fall through to seed */ }
-    return seed();
+  /** Shows the server's message (or `fallback`) as a toast. Returns the message. */
+  function reportError(error, fallback = "Something went wrong. Please try again.") {
+    const message = (error && error.message) || fallback;
+    toast(message, 4500);
+    return message;
   }
-
-  function persist(key, value) {
-    try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* in-memory only */ }
-  }
-
-  const employees = load(KEYS.employees, seedEmployees);
-  const logs = load(KEYS.logs, seedLogs);
-  const clients = load(KEYS.clients, seedClients);
-
-  // Give every saved employee a full set of access flags. Records from before Quotation, Saved
-  // Quotations and Settings could be switched off keep them on (they had them); anything the admin
-  // already ticked or unticked is kept exactly as it was.
-  employees.forEach((employee) => {
-    employee.access = window.ColorwaysAuth.normaliseAccess(employee && employee.access);
-  });
-
-  persist(KEYS.employees, employees);
-  persist(KEYS.logs, logs);
-  persist(KEYS.clients, clients);
-
-  // Log entries use the signed-in person's saved name (falling back to their role).
-  const actorName = () => {
-    const me = window.ColorwaysAuth.session();
-    return (me && me.name) || (me && me.role === "employee" ? "Employee" : "Admin");
-  };
-
-  const newId = (prefix) => prefix + Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4);
-
-  const store = {
-    employees,
-    logs,
-    clients,
-    newId,
-    saveEmployees: () => persist(KEYS.employees, employees),
-    saveClients: () => persist(KEYS.clients, clients),
-    addLog({ employee = actorName(), activity, module, detail = "" }) {
-      logs.unshift({ id: newId("l"), employee, at: new Date().toISOString(), activity, module, detail });
-      if (logs.length > 200) logs.length = 200;
-      persist(KEYS.logs, logs);
-    },
-  };
 
   /* ---------- Sidebar ---------- */
 
@@ -195,6 +122,7 @@
     ...WORKSPACES
       .filter(canOpen)
       .map((w) => ({ label: w.label, icon: w.icon, href: w.href, pages: w.href ? [w.key] : undefined })),
+    ...(isAdmin ? [{ label: "Archive", icon: "archive", href: "archive.html", pages: ["archive"] }] : []),
   ];
 
   function renderSidebar() {
@@ -238,6 +166,15 @@
 
   renderSidebar();
   hydrateIcons();
+
+  // Ask the server who this really is. If an admin changed this account's access (or removed it)
+  // since the page opened, the page follows straight away.
+  window.ColorwaysAuth.refresh().then((fresh) => {
+    if (!fresh) return;
+    const same = JSON.stringify(fresh.access) === JSON.stringify(session.access) && fresh.role === session.role;
+    if (!same) window.location.reload();
+    $$("[data-user-email]").forEach((el) => { el.textContent = fresh.email; });
+  });
 
   $$("[data-user-email]").forEach((el) => { el.textContent = session.email; });
   $$("[data-user-initial]").forEach((el) => { el.textContent = session.email.charAt(0).toUpperCase(); });
@@ -401,5 +338,5 @@
     return { html, bind, read, sync };
   })();
 
-  window.Colorways = Object.freeze({ $, $$, icon, hydrateIcons, escapeHtml, toast, flash, fieldError, store, ACCESS, WORKSPACES, canOpen, isAdmin, accessMenu });
+  window.Colorways = Object.freeze({ $, $$, icon, hydrateIcons, escapeHtml, toast, flash, fieldError, api, reportError, ACCESS, WORKSPACES, canOpen, isAdmin, accessMenu });
 })();

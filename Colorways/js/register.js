@@ -4,7 +4,7 @@
 
   const app = window.Colorways;
   if (!app) return; // app.js bailed out because nobody is signed in
-  const { $, $$, store, flash, accessMenu } = app;
+  const { $, $$, api, flash, accessMenu, reportError } = app;
 
   const form = $("#register-form");
   const email = $("#email");
@@ -57,7 +57,7 @@
     if (event.target.matches("[aria-invalid]")) fieldError(event.target, "");
   });
 
-  form.addEventListener("submit", (event) => {
+  form.addEventListener("submit", async (event) => {
     event.preventDefault();
     [email, name, password, confirmPassword].forEach((input) => fieldError(input, ""));
     message.hidden = true;
@@ -65,14 +65,7 @@
     const emailValue = email.value.trim();
     const nameValue = name.value.trim();
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailValue)) {
-      fieldError(email, "Enter a valid email address.");
-    } else if (
-      window.ColorwaysAuth.emailTaken(emailValue) ||
-      store.employees.some((e) => e.email.toLowerCase() === emailValue.toLowerCase())
-    ) {
-      fieldError(email, "That email already has an account.");
-    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailValue)) fieldError(email, "Enter a valid email address.");
     if (!nameValue) fieldError(name, "Enter the employee's name.");
     if (password.value.length < 8) fieldError(password, "Use at least 8 characters.");
     if (confirmPassword.value !== password.value) fieldError(confirmPassword, "Passwords don't match.");
@@ -86,21 +79,22 @@
     const access = accessMenu.read($("[data-access-menu]", accessHost));
     const restricted = !Object.values(access).some(Boolean);
 
-    store.employees.push({
-      id: store.newId("e"),
-      name: nameValue,
-      email: emailValue,
-      password: password.value,
-      access,
-    });
-    store.saveEmployees();
-    store.addLog({
-      activity: "Added Employee",
-      module: "Administration",
-      detail: `Created an account for ${nameValue} (${emailValue}).`,
-    });
+    submit.disabled = true; // guard against a double submit while the server saves it
+    try {
+      await api.post("/employees", { name: nameValue, email: emailValue, password: password.value, access });
+    } catch (error) {
+      submit.disabled = false;
+      if (error.status === 409) {
+        fieldError(email, error.message);
+        email.focus();
+      } else {
+        message.textContent = error.message;
+        message.className = "message message--error";
+        message.hidden = false;
+      }
+      return;
+    }
 
-    submit.disabled = true; // guard against a double submit while we navigate
     flash(restricted
       ? `${nameValue} was added, but no access was selected, so the account is restricted.`
       : `${nameValue} was added.`);

@@ -5,190 +5,30 @@
   const app = window.Colorways;
   if (!app) return;
 
-  const { $, escapeHtml, toast, store } = app;
+  const { $, escapeHtml, toast, api, reportError } = app;
   const canEditQuotations = () => {
     const session = window.ColorwaysAuth && window.ColorwaysAuth.session();
     return Boolean(session && (session.role === "admin" || session.access?.quotation));
   };
-  const STORAGE_KEY = "colorways.quotations";
   const STATUSES = ["Not Ordered", "Ordered", "Sent", "Pending"];
-  const CREATOR_BY_QUOTATION_NO = Object.freeze({
-    "2394001994": "Matt Navarez",
-    "2394001995": "Maria Santos",
-    "2394001996": "John Reyes",
-    "2394001997": "Angela Cruz",
-    "2394001998": "Kevin Mendoza",
-    "2394001999": "Ryuji Florendo",
-    "2394002000": "Patricia Lim",
-    "2394002001": "Daniel Ramos",
-    "2394002002": "Nicole Garcia",
-  });
-  const SAMPLE_ORDERS = Object.freeze({
-    "2394001994": [
-      { description: "Copy paper, A4 · 80 gsm · ream", qty: 120, unitPrice: 245 },
-      { description: "Copy paper, Legal · 80 gsm · ream", qty: 80, unitPrice: 285 },
-      { description: "Document folder, long · pack", qty: 100, unitPrice: 180 },
-      { description: "Printer ink, black · bottle", qty: 60, unitPrice: 520 },
-    ],
-    "2394001995": [
-      { description: "Permanent marker · box of 12", qty: 45, unitPrice: 210 },
-      { description: "Ballpoint pen, blue · box", qty: 80, unitPrice: 125 },
-      { description: "Packaging tape · roll", qty: 100, unitPrice: 99.8 },
-    ],
-    "2394001996": [
-      { description: "Composition notebook · dozen", qty: 70, unitPrice: 360 },
-      { description: "Color pencils · set of 24", qty: 55, unitPrice: 185 },
-      { description: "Highlighter · assorted pack", qty: 40, unitPrice: 240 },
-    ],
-    "2394001997": [
-      { description: "Copy paper, A4 · 80 gsm · ream", qty: 150, unitPrice: 245 },
-      { description: "Printer ink, cyan · bottle", qty: 35, unitPrice: 560 },
-      { description: "Stapler · heavy duty", qty: 25, unitPrice: 420 },
-    ],
-    "2394001998": [
-      { description: "Wooden pencil · box of 12", qty: 90, unitPrice: 72 },
-      { description: "Eraser · pack of 20", qty: 65, unitPrice: 95 },
-      { description: "Plastic ruler · 30 cm · dozen", qty: 45, unitPrice: 180 },
-    ],
-    "2394001999": [
-      { description: "Engineering pad · A3 · pack", qty: 110, unitPrice: 295 },
-      { description: "Drafting pencil · set of 6", qty: 75, unitPrice: 330 },
-      { description: "Measuring scale · stainless", qty: 45, unitPrice: 680 },
-    ],
-    "2394002000": [
-      { description: "Ledger book · 12-column", qty: 60, unitPrice: 245 },
-      { description: "Carbon paper · box", qty: 35, unitPrice: 310 },
-      { description: "Receipt book · duplicate · pack", qty: 90, unitPrice: 145 },
-    ],
-    "2394002001": [
-      { description: "Art paper · assorted · pack", qty: 85, unitPrice: 220 },
-      { description: "Crayons · box of 24", qty: 70, unitPrice: 155 },
-      { description: "White craft glue · bottle", qty: 50, unitPrice: 98 },
-    ],
-    "2394002002": [
-      { description: "Shipping label · A4 · pack", qty: 100, unitPrice: 175 },
-      { description: "Utility cutter · retractable", qty: 35, unitPrice: 260 },
-      { description: "Scissors · 8 inch · dozen", qty: 25, unitPrice: 390 },
-    ],
-  });
-
-  function quotationItemAmount(item) {
-    const quantity = Number(item?.qty ?? item?.quantity) || 0;
-    const unitPrice = Number(item?.unitPrice ?? item?.price) || 0;
-    return Number(item?.amount) || quantity * unitPrice;
-  }
-
-  function quotationItemsTotal(items) {
-    return items.reduce((sum, item) => sum + quotationItemAmount(item), 0);
-  }
-
-  const makeSamples = () => [
-    ["2394001994", "FCIE", "09 Oct 2026", "Matt Navarez", "Ordered"],
-    ["2394001995", "ABC Manufacturing", "08 Oct 2026", "Maria Santos", "Sent"],
-    ["2394001996", "PrimeTech Solutions", "07 Oct 2026", "John Reyes", "Pending"],
-    ["2394001997", "Davao Industrial Corp.", "06 Oct 2026", "Angela Cruz", "Not Ordered"],
-    ["2394001998", "Pacific Office Supplies", "05 Oct 2026", "Mark Garcia", "Ordered"],
-    ["2394001999", "MetroBuild Construction", "04 Oct 2026", "Ryuji Florendo", "Sent"],
-    ["2394002000", "Golden Harvest Trading", "03 Oct 2026", "Maria Santos", "Pending"],
-    ["2394002001", "NextWave Electronics", "02 Oct 2026", "John Reyes", "Ordered"],
-    ["2394002002", "Summit Packaging Inc.", "01 Oct 2026", "Angela Cruz", "Not Ordered"],
-  ].map(([quotationNo, company, savedDate, seedCreator, status], index) => ({
-    id: `sample-quotation-${index + 1}`,
-    quotationNo,
-    client: company,
-    company,
-    contact: `${seedCreator} · Purchasing Officer`,
-    address: "Silang, Cavite",
-    savedDate: new Date(Date.UTC(2026, 9, Number(savedDate.slice(0, 2)))).toISOString(),
-    createdBy: CREATOR_BY_QUOTATION_NO[quotationNo] || seedCreator,
-    status,
-    total: quotationItemsTotal(SAMPLE_ORDERS[quotationNo]),
-    date: savedDate,
-    validUntil: "28 Oct 2026",
-    payment: "30 days",
-    items: SAMPLE_ORDERS[quotationNo].map((item) => ({ ...item })),
-  }));
-
-  function storedQuotationNumber(record) {
-    const id = String(record?.id ?? "").trim();
-    return String(record?.quotationNo || record?.number || record?.quotationNumber || record?.quotation_number || record?.quoteNumber || record?.quote_number || record?.quotationId || record?.quotation_id || record?.quoteNo || record?.quote_no || record?.quote_id || (/^\d{10}$/.test(id) ? id : "")).trim();
-  }
-
-  function loadQuotations() {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw === null) {
-        const seeded = makeSamples();
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
-        return seeded;
-      }
-      const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed)) return makeSamples();
-      let records = parsed;
-
-      let sampleDataUpdated = false;
-      records = records.map((record) => {
-        if (!record || typeof record !== "object") return record;
-        const quotationNo = storedQuotationNumber(record);
-        const creator = CREATOR_BY_QUOTATION_NO[quotationNo];
-        const items = SAMPLE_ORDERS[quotationNo];
-        const expectedTotal = items ? quotationItemsTotal(items) : null;
-        const creatorNeedsUpdate = Boolean(creator && record.createdBy !== creator);
-        const itemsNeedUpdate = Boolean(items && JSON.stringify(record.items) !== JSON.stringify(items));
-        const totalNeedsUpdate = Boolean(items && Number(record.total ?? record.totalAmount) !== expectedTotal);
-        if (!creatorNeedsUpdate && !itemsNeedUpdate && !totalNeedsUpdate) return record;
-        sampleDataUpdated = true;
-        return {
-          ...record,
-          ...(creator ? { createdBy: creator } : {}),
-          ...(items ? { items: items.map((item) => ({ ...item })), total: expectedTotal } : {}),
-        };
-      });
-
-      const validRecords = records.filter((record) => record && typeof record === "object");
-      const malformedRecordsRemoved = validRecords.length !== records.length;
-      if (sampleDataUpdated || malformedRecordsRemoved) {
-        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(validRecords)); } catch (_) { /* Keep the corrected rows visible for this page load. */ }
-      }
-      return validRecords.map((record, index) => normaliseQuotation(record, index)).filter(Boolean);
-    } catch (_) {
-      return makeSamples();
-    }
-  }
+  let footer = null; // PDF footer chosen in Settings
+  let loaded = false;
 
   function normaliseQuotation(quotation, index) {
     if (!quotation || typeof quotation !== "object") return null;
-    const quotationNo = storedQuotationNumber(quotation) || "—";
-    const company = [quotation?.company, quotation?.companyName]
-      .map((value) => String(value ?? "").trim())
-      .find((value) => value && value !== "—");
     return {
-      id: String(quotation?.id || `quotation-${index + 1}`),
-      quotationNo,
-      client: String(quotation?.client || quotation?.clientName || "Client"),
-      clientId: String(quotation?.clientId || ""),
-      company: company || "—",
-      contact: String(quotation?.contact || quotation?.designation || "Purchasing contact"),
-      address: String(quotation?.address || "—"),
-      savedDate: quotation?.savedDate || quotation?.createdAt || new Date().toISOString(),
-      createdAt: quotation?.createdAt || quotation?.savedDate || new Date().toISOString(),
-      createdBy: String(quotation?.createdBy || quotation?.creator || "Workspace user"),
-      mobile: String(quotation?.mobile || ""),
-      designation: String(quotation?.designation || ""),
-      wholesale: Boolean(quotation?.wholesale),
-      status: STATUSES.includes(quotation?.status) ? quotation.status : "Not Ordered",
-      total: Number(quotation?.total ?? quotation?.totalAmount) || 0,
-      date: String(quotation?.date || "14 Oct 2026"),
-      validUntil: String(quotation?.validUntil || "28 Oct 2026"),
-      payment: String(quotation?.payment || "30 days"),
-      items: Array.isArray(quotation?.items) ? quotation.items.filter((item) => item && typeof item === "object") : (SAMPLE_ORDERS[quotationNo] || []),
-      pdfPageCount: Math.max(0, Math.floor(Number(quotation?.pdfPageCount) || 0)),
-      revisionRequest: String(quotation?.revisionRequest || ""),
+      ...quotation,
+      id: String(quotation.id || `quotation-${index + 1}`),
+      company: String(quotation.company || "—"),
+      status: STATUSES.includes(quotation.status) ? quotation.status : "Not Ordered",
+      total: Number(quotation.total) || 0,
+      items: Array.isArray(quotation.items) ? quotation.items.filter((item) => item && typeof item === "object") : [],
+      pdfPageCount: 0,
     };
   }
 
-  let quotations = loadQuotations();
-  let selectedId = quotations[0]?.id || null;
+  let quotations = [];
+  let selectedId = null;
   let deleteTargetId = null;
   let searchTerm = "";
 
@@ -211,17 +51,7 @@
   function dateLabel(value) {
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return esc(value);
-    return new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" }).format(date);
-  }
-
-  function persist() {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(quotations));
-      return true;
-    } catch (_) {
-      toast("Couldn't save. Your browser may be blocking storage.", 4000);
-      return false;
-    }
+    return new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric" }).format(date);
   }
 
   function selectedQuotation() {
@@ -246,7 +76,7 @@
   function renderRows() {
     const visible = visibleQuotations();
     if (!visible.length) {
-      rows.innerHTML = `<tr><td class="saved-empty" colspan="7">${quotations.length ? "No quotations match your search." : "No saved quotations yet."}</td></tr>`;
+      rows.innerHTML = `<tr><td class="saved-empty" colspan="7">${!loaded ? "Loading quotations…" : quotations.length ? "No quotations match your search." : "No saved quotations yet."}</td></tr>`;
       return;
     }
 
@@ -294,6 +124,11 @@
     return `P${Number(value || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   }
 
+  function footerMarkup(page, pages) {
+    if (!footer || (!footer.text && !footer.pageNumbers)) return "";
+    return `<footer class="doc-footer" style="text-align:${esc(footer.align)}">${footer.text ? `<p>${esc(footer.text)}</p>` : ""}${footer.pageNumbers ? `<p>Page ${page} of ${pages}</p>` : ""}</footer>`;
+  }
+
   function previewPageMarkup(quotation, items, pageIndex, pageCount) {
     const isFirstPage = pageIndex === 0;
     const isLastPage = pageIndex === pageCount - 1;
@@ -316,6 +151,7 @@
       <section class="pdf-reference-terms"><strong>TERMS AND CONDITIONS:</strong><p>1. Prices quoted herein are valid for thirty (30) days from the date of this quotation unless otherwise stated.</p><p>2. Delivery lead time is 1-3 days depending on order volume, and may take up to 7 days for bulk orders.</p></section>
       <section class="pdf-reference-signature"><strong>RYUJI S. FLORENDO</strong><span>COLORWAYS OFFICE AND SCHOOL SUPPLIES</span></section>
       <p class="pdf-reference-generated">*** THIS IS SYSTEM GENERATED QUOTATION ***</p>` : ""}
+      ${footerMarkup(pageIndex + 1, pageCount)}
     </article>`;
   }
 
@@ -382,21 +218,26 @@
     const quotation = quotations.find((item) => item.id === id);
     if (!quotation) return;
     deleteTargetId = id;
-    $("#saved-delete-message").textContent = `Quotation QT-${quotation.quotationNo} for ${quotation.company} will be removed from this browser.`;
+    $("#saved-delete-message").textContent = `Quotation QT-${quotation.quotationNo} for ${quotation.company} will be moved to the Archive. An administrator can restore it or delete it permanently.`;
     deleteDialog.showModal();
   }
 
-  function deleteQuotation() {
+  async function deleteQuotation() {
     const target = quotations.findIndex((item) => item.id === deleteTargetId);
     if (target < 0) return;
+    try {
+      await api.del(`/quotations/${deleteTargetId}`);
+    } catch (error) {
+      deleteDialog.close();
+      reportError(error);
+      return;
+    }
     quotations.splice(target, 1);
     if (selectedId === deleteTargetId) selectedId = quotations[0]?.id || null;
     deleteTargetId = null;
-    persist();
-    store.addLog({ activity: "Deleted Saved Quotation", module: "Quotations", detail: "Deleted a saved quotation." });
     deleteDialog.close();
     render();
-    toast("Quotation deleted.");
+    toast("Quotation moved to the Archive.");
   }
 
   $("#saved-search-form").addEventListener("submit", (event) => {
@@ -430,13 +271,16 @@
     }
   });
 
-  $("#status-form").addEventListener("submit", (event) => {
+  $("#status-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const quotation = selectedQuotation();
     if (!quotation) return;
-    quotation.status = $("#status-value").value;
-    if (!persist()) return;
-    store.addLog({ activity: "Updated Quotation Status", module: "Quotations", detail: `Changed QT-${quotation.quotationNo} to ${quotation.status}.` });
+    try {
+      quotation.status = (await api.patch(`/quotations/${quotation.id}/status`, { status: $("#status-value").value })).status;
+    } catch (error) {
+      reportError(error);
+      return;
+    }
     statusDialog.close();
     render();
     toast("Quotation status updated.");
@@ -449,14 +293,18 @@
     $("#revision-message").value = quotation.revisionRequest || "";
     revisionDialog.showModal();
   });
-  $("#revision-form").addEventListener("submit", (event) => {
+  $("#revision-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const quotation = selectedQuotation();
     const note = $("#revision-message").value.trim();
     if (!quotation || !note) return;
+    try {
+      await api.post(`/quotations/${quotation.id}/revision`, { note });
+    } catch (error) {
+      reportError(error);
+      return;
+    }
     quotation.revisionRequest = note;
-    if (!persist()) return;
-    store.addLog({ activity: "Requested Quotation Revision", module: "Quotations", detail: `Requested a revision for QT-${quotation.quotationNo}.` });
     revisionDialog.close();
     toast("Revision request saved.");
   });
@@ -488,4 +336,12 @@
   });
 
   render();
+  Promise.all([api.get("/quotations"), api.get("/settings/footer")])
+    .then(([q, f]) => {
+      quotations = q.quotations.map(normaliseQuotation).filter(Boolean);
+      footer = f.footer;
+      selectedId = visibleQuotations()[0]?.id || null;
+    })
+    .catch((error) => reportError(error))
+    .finally(() => { loaded = true; render(); });
 })();
