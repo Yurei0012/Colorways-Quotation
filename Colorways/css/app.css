@@ -34,7 +34,7 @@ body.app { background: var(--white); }
 .sidebar:hover,
 .sidebar:has(:focus-visible) {
   width: var(--sidebar-expanded);
-  box-shadow: 10px 0 28px rgba(17, 19, 24, 0.09);
+  box-shadow: none;
 }
 
 .sidebar__logo {
@@ -103,7 +103,16 @@ body.app { background: var(--white); }
   display: flex;
   flex-direction: column;
   min-height: 100vh;
+  min-width: 0;
   margin-left: var(--sidebar-collapsed);
+  transition: margin-left 0.22s ease;
+}
+
+@media (min-width: 900px) {
+  body.app:has(.sidebar:hover) .shell,
+  body.app:has(.sidebar :focus-visible) .shell {
+    margin-left: var(--sidebar-expanded);
+  }
 }
 
 .topbar {
@@ -440,7 +449,7 @@ body.app { background: var(--white); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sidebar, .sidebar__bar, .sidebar__logo, .nav-item span { transition: none; }
+  .sidebar, .sidebar__bar, .sidebar__logo, .nav-item span, .shell { transition: none; }
   .switch, .switch__knob { transition: none; }
   .toast { animation: none; }
 }
