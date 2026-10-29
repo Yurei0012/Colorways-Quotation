@@ -1,10 +1,10 @@
-/* Employees page — search, access editing (Save / Undo), password reveal, add, delete. */
+/* Employees page — list on the left, registration on the right; access editing (Save / Undo), password reveal, delete. */
 (() => {
   "use strict";
 
   const app = window.Colorways;
   if (!app) return; // app.js bailed out because nobody is signed in
-  const { $, $$, icon, escapeHtml, toast, store, ACCESS, accessMenu } = app;
+  const { $, $$, icon, escapeHtml, toast, api, reportError, ACCESS, accessMenu } = app;
 
   const MASK = "••••••••••••••";
 
@@ -18,7 +18,10 @@
   let query = "";
   let pendingDelete = null;
 
-  const findEmployee = (id) => store.employees.find((e) => e.id === id);
+  let employees = [];
+  let loaded = false;
+  const passwords = new Map(); // employee id -> password text fetched from the server on request
+  const findEmployee = (id) => employees.find((e) => e.id === id);
   const sameAccess = (a, b) => ACCESS.every(({ key }) => Boolean(a[key]) === Boolean(b[key]));
 
   /* ---------- Rendering ---------- */
@@ -35,7 +38,7 @@
         <td>${escapeHtml(emp.email)}</td>
         <td>
           <span class="pw">
-            <span class="pw__text">${shown ? escapeHtml(emp.password) : MASK}</span>
+            <span class="pw__text">${shown && passwords.has(emp.id) ? escapeHtml(passwords.get(emp.id)) : MASK}</span>
             <button class="icon-btn" type="button" data-action="toggle-password" aria-pressed="${shown}" aria-label="${shown ? "Hide" : "Show"} password for ${name}">${icon(shown ? "eyeOff" : "eye", 15)}</button>
           </span>
         </td>
@@ -56,19 +59,21 @@
   }
 
   function updateCount(shown) {
-    const total = store.employees.length;
+    const total = employees.length;
     const noun = total === 1 ? "Employee" : "Employees";
     count.textContent = query.trim() ? `${shown} of ${total} ${noun}` : `${total} ${noun}`;
   }
 
   function render() {
-    const list = store.employees.filter(matches);
+    const list = employees.filter(matches);
     if (list.length) {
       tbody.innerHTML = list.map(rowHtml).join("");
     } else {
-      const text = store.employees.length
-        ? `No employees match “${query.trim()}”.`
-        : "No employees yet. Use Add Employee to create one.";
+      const text = !loaded
+        ? "Loading employees…"
+        : employees.length
+          ? `No employees match “${query.trim()}”.`
+          : "No employees yet. Register one with the form on the right.";
       tbody.innerHTML = `<tr><td class="empty" colspan="6">${escapeHtml(text)}</td></tr>`;
     }
     updateCount(list.length);
@@ -106,7 +111,7 @@
     $$('[data-action="save"], [data-action="undo"]', tr).forEach((button) => { button.disabled = !dirty; });
   });
 
-  tbody.addEventListener("click", (event) => {
+  tbody.addEventListener("click", async (event) => {
     const button = event.target.closest("[data-action]");
     if (!button || button.disabled) return;
     const emp = findEmployee(button.closest("tr").dataset.id);
@@ -114,22 +119,32 @@
 
     switch (button.dataset.action) {
       case "toggle-password":
-        if (revealed.has(emp.id)) revealed.delete(emp.id);
-        else revealed.add(emp.id);
+        if (revealed.has(emp.id)) {
+          revealed.delete(emp.id);
+          passwords.delete(emp.id);
+        } else {
+          try {
+            passwords.set(emp.id, (await api.get(`/employees/${emp.id}/password`)).password);
+          } catch (error) {
+            reportError(error);
+            break;
+          }
+          revealed.add(emp.id);
+        }
         renderRow(emp.id, '[data-action="toggle-password"]');
         break;
 
       case "save": {
         const draft = drafts.get(emp.id);
         if (!draft) return;
-        emp.access = { ...draft };
+        try {
+          const saved = (await api.put(`/employees/${emp.id}/access`, { access: draft })).employee;
+          Object.assign(emp, saved);
+        } catch (error) {
+          reportError(error);
+          return;
+        }
         drafts.delete(emp.id);
-        store.saveEmployees();
-        store.addLog({
-          activity: "Updated Access",
-          module: "Administration",
-          detail: `Updated workspace edit access for ${emp.name}.`,
-        });
         renderRow(emp.id);
         toast(ACCESS.some(({ key }) => emp.access[key])
           ? `Access updated for ${emp.name}.`
@@ -144,29 +159,127 @@
 
       case "delete":
         pendingDelete = emp.id;
-        $("#delete-text").textContent = `${emp.name} (${emp.email}) will lose access to the workspace. This can't be undone.`;
+        $("#delete-text").textContent = `${emp.name} (${emp.email}) will lose access to the workspace. The account is moved to the Archive, where you can restore it or delete it permanently.`;
         deleteDialog.showModal();
         break;
     }
   });
 
-  $("#confirm-delete").addEventListener("click", () => {
+  $("#confirm-delete").addEventListener("click", async () => {
     deleteDialog.close();
     const emp = findEmployee(pendingDelete);
     pendingDelete = null;
     if (!emp) return;
 
-    store.employees.splice(store.employees.indexOf(emp), 1);
+    try {
+      await api.del(`/employees/${emp.id}`);
+    } catch (error) {
+      reportError(error);
+      return;
+    }
+    employees.splice(employees.indexOf(emp), 1);
     drafts.delete(emp.id);
     revealed.delete(emp.id);
-    store.saveEmployees();
-    store.addLog({
-      activity: "Deleted Employee",
-      module: "Administration",
-      detail: `Deleted the account for ${emp.name} (${emp.email}).`,
-    });
+    passwords.delete(emp.id);
     render();
-    toast(`${emp.name} was deleted.`);
+    toast(`${emp.name} was moved to the Archive.`);
+  });
+
+
+  /* ---------- Register (right-hand panel) ---------- */
+
+  const form = $("#register-form");
+  const emailInput = $("#email");
+  const nameInput = $("#name");
+  const submit = $("#register");
+  const message = $("#form-message");
+  const accessHost = $("#access");
+
+  function resetAccessMenu() {
+    // Nothing ticked to start with: an account stays restricted until at least one workspace is ticked.
+    accessHost.innerHTML = accessMenu.html({}, {
+      id: "access-menu",
+      inline: true,
+      hint: "No access selected. This account will be restricted and can't sign in.",
+    });
+  }
+  resetAccessMenu();
+  accessMenu.bind(accessHost);
+
+  function fieldError(input, text) {
+    const error = input.closest(".field").querySelector(".field__error");
+    if (text) {
+      input.setAttribute("aria-invalid", "true");
+      error.textContent = text;
+      error.hidden = false;
+    } else {
+      input.removeAttribute("aria-invalid");
+      error.textContent = "";
+      error.hidden = true;
+    }
+  }
+
+  form.addEventListener("input", (event) => {
+    if (event.target.matches("[aria-invalid]")) fieldError(event.target, "");
+  });
+
+  function showMessage(text, kind) {
+    message.textContent = text;
+    message.className = `message message--${kind}`;
+    message.hidden = false;
+  }
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    [emailInput, nameInput].forEach((input) => fieldError(input, ""));
+    message.hidden = true;
+
+    const email = emailInput.value.trim();
+    const name = nameInput.value.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fieldError(emailInput, "Enter a valid email address.");
+    if (!name) fieldError(nameInput, "Enter the employee's name.");
+    const firstInvalid = $("[aria-invalid='true']", form);
+    if (firstInvalid) { firstInvalid.focus(); return; }
+
+    const access = accessMenu.read($("[data-access-menu]", accessHost));
+    const restricted = !Object.values(access).some(Boolean);
+
+    submit.disabled = true;
+    $(".btn__label", submit).textContent = "Registering…";
+    let result;
+    try {
+      result = await api.post("/employees", { name, email, access });
+    } catch (error) {
+      if (error.status === 409) { fieldError(emailInput, error.message); emailInput.focus(); }
+      else showMessage(error.message, "error");
+      return;
+    } finally {
+      submit.disabled = false;
+      $(".btn__label", submit).textContent = "Register & e-mail details";
+    }
+
+    employees.push(result.employee);
+    render();
+    form.reset();
+    resetAccessMenu();
+    emailInput.focus();
+
+    if (result.emailStatus === "sent") {
+      toast(`${name} was registered. Account details and a temporary password were e-mailed to ${email}.`, 5000);
+    } else {
+      $("#credentials-lead").textContent = result.emailStatus === "console"
+        ? "E-mail sending is switched off, so nothing was sent. Give these details to the employee."
+        : `The account was created, but the e-mail could not be sent (${result.emailError}). Give these details to the employee.`;
+      $("#cred-user").textContent = email;
+      $("#cred-pass").textContent = result.tempPassword;
+      $("#credentials-dialog").showModal();
+    }
+    if (restricted) toast(`${name} has no workspace access yet, so the account is restricted.`, 5000);
+  });
+
+  $("#cred-copy").addEventListener("click", async () => {
+    const text = `Username: ${$("#cred-user").textContent}\nTemporary password: ${$("#cred-pass").textContent}`;
+    try { await navigator.clipboard.writeText(text); toast("Copied."); } catch (_) { toast("Select the text and copy it manually."); }
   });
 
   /* ---------- Search ---------- */
@@ -176,8 +289,9 @@
     render();
   });
 
-  // Adding employees happens on register.html (the Add Employee button links there).
-
   accessMenu.bind(tbody);
   render();
+  api.get("/employees")
+    .then((data) => { employees = data.employees; loaded = true; render(); })
+    .catch((error) => { loaded = true; render(); reportError(error); });
 })();

@@ -11,7 +11,7 @@
   // auth.js already redirects signed-out visitors; this is a second check.
   const session = window.ColorwaysAuth && window.ColorwaysAuth.session();
   if (!session) {
-    window.location.replace("index.html");
+    window.location.replace("login.php");
     return;
   }
 
@@ -46,6 +46,14 @@
     moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/>',
     arrowRight: '<path d="M5 12h14M13 6l6 6-6 6"/>',
     chevronDown: '<path d="m6 9 6 6 6-6"/>',
+    archive: '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8"/><path d="M10 12h4"/>',
+    clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+    bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>',
+    download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>',
+    send: '<path d="m22 2-11 11"/><path d="M22 2 15 22l-4-9-9-4z"/>',
+    expand: '<path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/>',
+    shrink: '<path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="m14 10 7-7"/><path d="m3 21 7-7"/>',
+    x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
     pencil: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
   };
 
@@ -75,11 +83,10 @@
     setTimeout(() => el.remove(), ms);
   }
 
-  /* ---------- Data store (localStorage, seeded with sample data) ---------- */
+  /* ---------- Workspace access ticks ---------- */
 
   // The workspaces the administrator can switch on or off for each employee, in the order the
-  // Edit Access dropdown lists them. The keys come from auth.js (which enforces them); an
-  // employee with none switched on is restricted and can't sign in.
+  // Edit Access dropdown lists them. The keys come from auth.js; the server enforces them.
   const ACCESS_LABELS = {
     quotation: "Quotation",
     inventory: "Inventory",
@@ -89,87 +96,14 @@
   };
   const ACCESS = window.ColorwaysAuth.accessKeys.map((key) => ({ key, label: ACCESS_LABELS[key] || key }));
 
-  const KEYS = { employees: "colorways.employees", logs: "colorways.logs", clients: "colorways.clients.v2" };
+  const api = window.ColorwaysAPI;
 
-  const access = (...on) => Object.fromEntries(ACCESS.map(({ key }) => [key, on.includes(key)]));
-
-  // Sample data — replace with real records from your backend.
-  const seedEmployees = () => [
-    { id: "e1", name: "Sir Brame", email: "Sirbrame@gmail.com", password: "sample-pass-1", access: access("quotation", "saved", "settings", "clients", "inventory") },
-    { id: "e2", name: "Maria Santos", email: "maria.santos@example.com", password: "sample-pass-2", access: access("quotation", "saved", "settings", "clients") },
-    { id: "e3", name: "Juan Dela Cruz", email: "juan.delacruz@example.com", password: "sample-pass-3", access: access("quotation", "saved", "settings", "inventory") },
-    { id: "e4", name: "Ana Reyes", email: "ana.reyes@example.com", password: "sample-pass-4", access: access("quotation", "saved", "settings", "clients", "inventory") },
-    { id: "e5", name: "Paolo Lim", email: "paolo.lim@example.com", password: "sample-pass-5", access: access("quotation", "saved", "settings") },
-  ];
-
-  const seedLogs = () => [
-    { id: "l1", employee: "Sir Brame", at: "2026-10-16T02:01:08+08:00", activity: "Quotation Created", module: "Quotations", detail: "Created a new quotation." },
-    { id: "l2", employee: "Maria Santos", at: "2026-10-15T21:15:54+08:00", activity: "Accessed Inventory", module: "Inventory", detail: "Opened the inventory list." },
-    { id: "l3", employee: "Juan Dela Cruz", at: "2026-10-12T21:30:12+08:00", activity: "Added Item Inventory", module: "Inventory", detail: "Added a new inventory item." },
-    { id: "l4", employee: "Ana Reyes", at: "2026-10-05T21:12:08+08:00", activity: "Edited Item Inventory", module: "Inventory", detail: "Edited an existing inventory item." },
-    { id: "l5", employee: "Sir Brame", at: "2026-09-21T23:41:08+08:00", activity: "Login", module: "Administration", detail: "Signed in to the workspace." },
-  ];
-
-  // Sample clients. `purchased` and `quotations` are filled in by the Quotation page once it
-  // exists; here they are just examples so the Clients table has something to show.
-  const seedClients = () => [
-    { id: "c1", name: "Sir Brome", company: "Brome, Food Eatery Industries", clientId: "1", address: "123 Rizal Avenue, Barangay San Jose", mobile: "0912-345-6789", purchased: [{ item: "A4 Bondpaper", qty: "3 Boxes" }], designation: "Company Owner", paymentTerms: "Cash on Delivery (COD)", quotations: 60 },
-    { id: "c2", name: "Sir Niko", company: "Brome, Food Eatery Industries", clientId: "2", address: "123 Rizal Avenue, Barangay San Jose", mobile: "0912-345-6789", purchased: [{ item: "Crayons", qty: "3-PCS" }], designation: "Company Owner", paymentTerms: "Cash on Delivery (COD)", quotations: 1 },
-    { id: "c3", name: "Sir Dayon", company: "Brome, Food Eatery Industries", clientId: "3", address: "123 Rizal Avenue, Barangay San Jose", mobile: "0912-345-6789", purchased: [{ item: "Pencil", qty: "10-PCS" }], designation: "Company Owner", paymentTerms: "Cash on Delivery (COD)", quotations: 4 },
-    { id: "c4", name: "Sir Ryzen", company: "NVIDIA", clientId: "4", address: "123 Rizal Avenue, Barangay San Jose", mobile: "0912-345-6789", purchased: [{ item: "RYZEN 5 AMD", qty: "10-PCS" }], designation: "Company Owner", paymentTerms: "Cash on Delivery (COD)", quotations: 1 },
-  ];
-
-  function load(key, seed) {
-    try {
-      const raw = localStorage.getItem(key);
-      if (raw) {
-        const value = JSON.parse(raw);
-        if (Array.isArray(value)) return value;
-      }
-    } catch (_) { /* fall through to seed */ }
-    return seed();
+  /** Shows the server's message (or `fallback`) as a toast. Returns the message. */
+  function reportError(error, fallback = "Something went wrong. Please try again.") {
+    const message = (error && error.message) || fallback;
+    toast(message, 4500);
+    return message;
   }
-
-  function persist(key, value) {
-    try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* in-memory only */ }
-  }
-
-  const employees = load(KEYS.employees, seedEmployees);
-  const logs = load(KEYS.logs, seedLogs);
-  const clients = load(KEYS.clients, seedClients);
-
-  // Give every saved employee a full set of access flags. Records from before Quotation, Saved
-  // Quotations and Settings could be switched off keep them on (they had them); anything the admin
-  // already ticked or unticked is kept exactly as it was.
-  employees.forEach((employee) => {
-    employee.access = window.ColorwaysAuth.normaliseAccess(employee && employee.access);
-  });
-
-  persist(KEYS.employees, employees);
-  persist(KEYS.logs, logs);
-  persist(KEYS.clients, clients);
-
-  // Log entries use the signed-in person's saved name (falling back to their role).
-  const actorName = () => {
-    const me = window.ColorwaysAuth.session();
-    return (me && me.name) || (me && me.role === "employee" ? "Employee" : "Admin");
-  };
-
-  const newId = (prefix) => prefix + Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4);
-
-  const store = {
-    employees,
-    logs,
-    clients,
-    newId,
-    saveEmployees: () => persist(KEYS.employees, employees),
-    saveClients: () => persist(KEYS.clients, clients),
-    addLog({ employee = actorName(), activity, module, detail = "" }) {
-      logs.unshift({ id: newId("l"), employee, at: new Date().toISOString(), activity, module, detail });
-      if (logs.length > 200) logs.length = 200;
-      persist(KEYS.logs, logs);
-    },
-  };
 
   /* ---------- Sidebar ---------- */
 
@@ -191,10 +125,11 @@
   const canOpen = (workspace) => isAdmin || Boolean(session.access[workspace.key]);
 
   const NAV = [
-    ...(isAdmin ? [{ label: "Employees", icon: "users", href: "employees.html", pages: ["employees", "log"] }] : []),
+    ...(isAdmin ? [{ label: "Employees", icon: "users", href: "employees.php", pages: ["employees", "log"] }] : []),
     ...WORKSPACES
       .filter(canOpen)
       .map((w) => ({ label: w.label, icon: w.icon, href: w.href, pages: w.href ? [w.key] : undefined })),
+    ...(isAdmin ? [{ label: "Archive", icon: "archive", href: "archive.php", pages: ["archive"] }] : []),
   ];
 
   function renderSidebar() {
@@ -212,7 +147,7 @@
 
     host.innerHTML = `
       <a class="logo sidebar__logo" href="${window.ColorwaysAuth.homeFor(session)}" aria-label="Colorways">
-        <img class="logo__img" src="../Images/colorwaysLogo.jpg" alt="Colorways">
+        <img class="logo__img" src="Images/colorwaysLogo.jpg" alt="Colorways">
       </a>
       <nav class="sidebar__nav" aria-label="Workspace">${items}</nav>
       <div class="sidebar__foot">
@@ -229,7 +164,7 @@
       }
       if (event.target.closest("[data-logout]")) {
         window.ColorwaysAuth.signOut();
-        window.location.href = "index.html";
+        window.location.href = "login.php";
       }
     });
   }
@@ -238,6 +173,15 @@
 
   renderSidebar();
   hydrateIcons();
+
+  // Ask the server who this really is. If an admin changed this account's access (or removed it)
+  // since the page opened, the page follows straight away.
+  window.ColorwaysAuth.refresh().then((fresh) => {
+    if (!fresh) return;
+    const same = JSON.stringify(fresh.access) === JSON.stringify(session.access) && fresh.role === session.role;
+    if (!same) window.location.reload();
+    $$("[data-user-email]").forEach((el) => { el.textContent = fresh.email; });
+  });
 
   $$("[data-user-email]").forEach((el) => { el.textContent = session.email; });
   $$("[data-user-initial]").forEach((el) => { el.textContent = session.email.charAt(0).toUpperCase(); });
@@ -315,11 +259,19 @@
      * `owner` names the employee for screen readers; `hint` (optional) is a sentence shown under
      * the button while nothing is ticked — without it a small "Restricted" tag is shown instead.
      */
-    function html(access, { id, owner = "", hint = "" } = {}) {
+    function html(access, { id, owner = "", hint = "", inline = false } = {}) {
       const rows = ACCESS.map(({ key, label }) =>
         `<label class="access-menu__row"><span>${label}</span><input type="checkbox" data-access="${key}"${access && access[key] ? " checked" : ""}></label>`
       ).join("");
       const empty = !ACCESS.some(({ key }) => access && access[key]);
+      if (inline) {
+        // A plain checklist (used in the Register panel) so nothing floats over the Register button.
+        return `
+        <div class="access-menu access-menu--inline" data-access-menu${empty ? " data-empty" : ""}>
+          <div class="access-inline" role="group" aria-label="Workspace access">${rows}</div>
+          ${hint ? `<p class="access-menu__hint">${escapeHtml(hint)}</p>` : ""}
+        </div>`;
+      }
       const buttonName = owner ? ` aria-label="Edit access for ${escapeHtml(owner)}"` : "";
       const groupName = owner ? `Workspace edit access for ${owner}` : "Workspace access";
       return `
@@ -401,5 +353,117 @@
     return { html, bind, read, sync };
   })();
 
-  window.Colorways = Object.freeze({ $, $$, icon, hydrateIcons, escapeHtml, toast, flash, fieldError, store, ACCESS, WORKSPACES, canOpen, isAdmin, accessMenu });
+  /* ---------- Idle sign-out ---------- */
+  // The administrator picks the idle time in Settings (0 = never). Activity in ANY open tab keeps the
+  // session alive; while the person is active the server is told every so often so it agrees.
+
+  (() => {
+    const auth = window.ColorwaysAuth;
+    const KEY = "colorways.activity";
+    let lastWrite = 0;
+    let lastPing = Date.now();
+    let touched = false;
+
+    const stamp = () => {
+      lastWrite = Date.now();
+      try { localStorage.setItem(KEY, String(lastWrite)); } catch (_) { /* ignore */ }
+    };
+    const onActivity = () => {
+      touched = true;
+      if (Date.now() - lastWrite > 3000) stamp();
+    };
+    ["mousemove", "mousedown", "keydown", "scroll", "touchstart", "click"].forEach((name) =>
+      window.addEventListener(name, onActivity, { passive: true, capture: true }));
+    stamp();
+
+    function lastActive() {
+      try { return Number(localStorage.getItem(KEY)) || lastWrite; } catch (_) { return lastWrite; }
+    }
+
+    function timeOut() {
+      api.post("/auth/timeout", {}, { keepalive: true }).catch(() => {});
+      auth.setNotice("idle");
+      api.clearSession();
+      window.location.replace("login.php");
+    }
+
+    setInterval(() => {
+      const minutes = auth.sessionTimeout();
+      if (!minutes) return;
+      if (Date.now() - lastActive() > minutes * 60000) { timeOut(); return; }
+      if (touched && Date.now() - lastPing > Math.min(60000, minutes * 20000)) {
+        touched = false;
+        lastPing = Date.now();
+        auth.refresh();
+      }
+    }, 5000);
+  })();
+
+  /* ---------- Notification bell ---------- */
+
+  (() => {
+    const host = $("#bell-host");
+    if (!host) return;
+    host.innerHTML = `
+      <button class="bell__btn" type="button" aria-label="Notifications" aria-haspopup="true" aria-expanded="false">${icon("bell", 18)}<span class="bell__count" hidden>0</span></button>
+      <div class="bell__panel" hidden>
+        <header class="bell__head"><strong>Notifications</strong><button class="text-btn" type="button" data-read-all>Mark all read</button></header>
+        <ul class="bell__list" role="list"></ul>
+      </div>`;
+    const button = $(".bell__btn", host);
+    const badge = $(".bell__count", host);
+    const panel = $(".bell__panel", host);
+    const list = $(".bell__list", host);
+    let seenUnread = null;
+
+    function ago(iso) {
+      const seconds = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+      if (!Number.isFinite(seconds)) return "";
+      if (seconds < 60) return "just now";
+      if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
+      if (seconds < 86400) return `${Math.floor(seconds / 3600)} h ago`;
+      return new Date(iso).toLocaleDateString();
+    }
+
+    function paint(data) {
+      badge.hidden = !data.unread;
+      badge.textContent = data.unread > 99 ? "99+" : String(data.unread);
+      list.innerHTML = data.notifications.length
+        ? data.notifications.map((n) => `<li><a class="bell__item${n.read ? "" : " is-unread"}" href="${escapeHtml(n.link || "#")}"><strong>${escapeHtml(n.title)}</strong>${n.message ? `<span>${escapeHtml(n.message)}</span>` : ""}<time>${escapeHtml(ago(n.createdAt))}</time></a></li>`).join("")
+        : `<li class="bell__empty">You're all caught up.</li>`;
+      if (seenUnread !== null && data.unread > seenUnread) {
+        const newest = data.notifications.find((n) => !n.read);
+        if (newest) toast(newest.title);
+      }
+      seenUnread = data.unread;
+    }
+
+    async function load() {
+      try { paint(await api.get("/notifications", { background: true })); } catch (_) { /* offline: keep what is shown */ }
+    }
+
+    function setOpen(open) {
+      panel.hidden = !open;
+      button.setAttribute("aria-expanded", String(open));
+    }
+
+    async function readAll() {
+      try { await api.post("/notifications/read", {}); } catch (_) { return; }
+      await load();
+    }
+
+    button.addEventListener("click", () => setOpen(panel.hidden));
+    $("[data-read-all]", host).addEventListener("click", readAll);
+    list.addEventListener("click", (event) => {
+      if (event.target.closest(".bell__item")) api.post("/notifications/read", {}, { keepalive: true }).catch(() => {});
+    });
+    document.addEventListener("click", (event) => { if (!host.contains(event.target)) setOpen(false); });
+    document.addEventListener("keydown", (event) => { if (event.key === "Escape") setOpen(false); });
+
+    load();
+    setInterval(load, 20000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+  })();
+
+  window.Colorways = Object.freeze({ $, $$, icon, hydrateIcons, escapeHtml, toast, flash, fieldError, api, reportError, ACCESS, WORKSPACES, canOpen, isAdmin, accessMenu });
 })();

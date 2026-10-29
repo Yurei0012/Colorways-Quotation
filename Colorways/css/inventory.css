@@ -1,22 +1,4 @@
-body[data-page="inventory"] .shell {
-  min-width: 0;
-  transition: margin-left 0.22s ease;
-}
-
-@media (min-width: 900px) {
-  body[data-page="inventory"]:has(.sidebar:hover) .shell {
-    margin-left: var(--sidebar-expanded);
-  }
-
-  body[data-page="inventory"]:has(.sidebar :focus-visible) .shell {
-    margin-left: var(--sidebar-expanded);
-  }
-}
-
-body[data-page="inventory"] .sidebar:hover,
-body[data-page="inventory"] .sidebar:has(:focus-visible) {
-  box-shadow: none;
-}
+/* The sidebar hover/slide behaviour now lives in app.css and is shared by every module. */
 
 .inv { min-width: 0; }
 
@@ -427,9 +409,6 @@ body[data-page="inventory"] .sidebar:has(:focus-visible) {
   .inv-toolbar .select:first-of-type { margin-left: 0; }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  body[data-page="inventory"] .shell { transition: none; }
-}
 
 :root[data-theme="dark"] .inv-head__icon { color: #ff7a86; background: rgba(208, 58, 70, 0.16); }
 :root[data-theme="dark"] .stat,
