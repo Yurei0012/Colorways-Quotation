@@ -8,7 +8,6 @@ page_start(['title' => 'Inventory', 'page' => 'inventory', 'access' => 'inventor
         <div class="inv-head__text">
           <div class="inv-head__title">
             <h1>Inventory</h1>
-            <span class="badge"><i data-icon="shield" data-size="11"></i> Admin Only</span>
           </div>
           <p>Manage stock, suppliers and pricing for your workspace.</p>
         </div>
@@ -217,10 +216,10 @@ page_start(['title' => 'Inventory', 'page' => 'inventory', 'access' => 'inventor
 
         <section class="item-section" aria-labelledby="sec-pricing">
           <h3 id="sec-pricing">Pricing Information</h3>
-          <p class="item-section__hint">All three selling prices are computed from the supplier price.</p>
+          <p class="item-section__hint">Selling prices are calculated from markup percentages, and can also be entered manually.</p>
           <div class="item-info" role="note">
             <span data-glyph="info"></span>
-            <p>Selling Price = Supplier Price × (1 + Markup %). Enter a percentage markup and the price updates automatically.</p>
+            <p>Selling Price = Supplier Price × (1 + Markup %). Changing a markup recalculates its price; entering a price manually overrides that calculation.</p>
           </div>
           <div class="price-cards">
             <div class="price-card">
@@ -228,14 +227,14 @@ page_start(['title' => 'Inventory', 'page' => 'inventory', 'access' => 'inventor
               <div class="field">
                 <label for="f-retail-markup">Markup %</label>
                 <div class="suffix">
-                  <input class="input" id="f-retail-markup" type="number" min="0" max="10000" step="0.01" inputmode="decimal" value="10">
+                  <input class="input" id="f-retail-markup" type="number" min="0" max="10000" step="1" inputmode="decimal" value="10">
                   <span aria-hidden="true">%</span>
                 </div>
                 <p class="field__error" hidden></p>
               </div>
               <div class="price-card__result">
-                <label for="f-retail-price">Retail price (auto)</label>
-                <input class="price-card__value" id="f-retail-price" type="text" readonly tabindex="-1">
+                <label for="f-retail-price">Retail price</label>
+                <input class="price-card__value" id="f-retail-price" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00">
                 <p class="field__error" hidden></p>
               </div>
             </div>
@@ -244,14 +243,14 @@ page_start(['title' => 'Inventory', 'page' => 'inventory', 'access' => 'inventor
               <div class="field">
                 <label for="f-wholesale-markup">Markup %</label>
                 <div class="suffix">
-                  <input class="input" id="f-wholesale-markup" type="number" min="0" max="10000" step="0.01" inputmode="decimal" value="5">
+                  <input class="input" id="f-wholesale-markup" type="number" min="0" max="10000" step="1" inputmode="decimal" value="5">
                   <span aria-hidden="true">%</span>
                 </div>
                 <p class="field__error" hidden></p>
               </div>
               <div class="price-card__result">
-                <label for="f-wholesale-price">Wholesale price (auto)</label>
-                <input class="price-card__value" id="f-wholesale-price" type="text" readonly tabindex="-1">
+                <label for="f-wholesale-price">Wholesale price</label>
+                <input class="price-card__value" id="f-wholesale-price" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00">
                 <p class="field__error" hidden></p>
               </div>
             </div>
@@ -260,14 +259,14 @@ page_start(['title' => 'Inventory', 'page' => 'inventory', 'access' => 'inventor
               <div class="field">
                 <label for="f-special-markup">Markup %</label>
                 <div class="suffix">
-                  <input class="input" id="f-special-markup" type="number" min="0" max="10000" step="0.01" inputmode="decimal" value="2">
+                  <input class="input" id="f-special-markup" type="number" min="0" max="10000" step="1" inputmode="decimal" value="2">
                   <span aria-hidden="true">%</span>
                 </div>
                 <p class="field__error" hidden></p>
               </div>
               <div class="price-card__result">
-                <label for="f-special-price">Special price (auto)</label>
-                <input class="price-card__value" id="f-special-price" type="text" readonly tabindex="-1">
+                <label for="f-special-price">Special price</label>
+                <input class="price-card__value" id="f-special-price" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00">
                 <p class="field__error" hidden></p>
               </div>
             </div>
