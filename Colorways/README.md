@@ -2,7 +2,7 @@
 
 ```
 htdocs/Colorways/
-├─ index.html            landing page — the only HTML file (open this one)
+├─ index.html            redirects to the Apache-served sign-in page
 ├─ login.php  forgot-password.php  change-password.php
 ├─ employees.php  log.php  archive.php  inventory.php  clients.php
 │  quotation.php  savedquotations.php  settings.php            the PHP pages
@@ -18,11 +18,12 @@ How it fits together: **Apache (XAMPP)** serves the PHP pages → the pages' Jav
 `php/mailer.php` which sends it with **PHPMailer**.
 
 ## One-time setup
-1. Copy the whole `Colorways` folder to `C:\xampp\htdocs\` (so you have `C:\xampp\htdocs\Colorways`).
+1. Keep the `Colorways` folder under XAMPP's `htdocs`. In this workspace it is
+   `htdocs\Colorways-PHP-Integration\Colorways`; if you move it, update the Live Server URL in `index.html`.
 2. Open the **XAMPP Control Panel** and **Start** both **Apache** and **MySQL**.
-3. PHPMailer: open a terminal in `htdocs\Colorways` and run `composer install`
+3. PHPMailer: open a terminal in `htdocs\Colorways-PHP-Integration\Colorways` and run `composer install`
    (needs [Composer](https://getcomposer.org); it creates the `vendor` folder).
-4. Flask: open a terminal in `htdocs\Colorways\backend` and run
+4. Flask: open a terminal in `htdocs\Colorways-PHP-Integration\Colorways\backend` and run
    ```
    pip install -r requirements.txt
    copy .env.example .env
@@ -33,10 +34,11 @@ How it fits together: **Apache (XAMPP)** serves the PHP pages → the pages' Jav
 
 ## Every time
 1. XAMPP: Apache + MySQL running.
-2. `cd htdocs\Colorways\backend` then `python app.py` — leave it open. The first start creates the database
+2. `cd htdocs\Colorways-PHP-Integration\Colorways\backend` then `python app.py` — leave it open. The first start creates the database
    `colorways`, every table and the one administrator. (You can look at it in phpMyAdmin: http://localhost/phpmyadmin)
-3. Go live: open **http://localhost/Colorways/index.html** and press **Sign in**
-   (account `Admin`, password `123456bro`).
+3. Open **http://localhost/Colorways-PHP-Integration/Colorways/index.html** in a browser and sign in
+   (account `Admin`, password `123456bro`). VS Code Live Server redirects to the XAMPP login page because
+   Live Server does not execute PHP. If you installed the folder elsewhere under `htdocs`, use that path instead.
 
 ## What's new in this version
 Landing page · everything moved to PHP · shared smooth sidebar hover · Add Client + full client form (Company ID, TIN,

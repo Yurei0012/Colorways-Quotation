@@ -3,70 +3,19 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Colorways Quotation System</title>
-  <meta name="description" content="Request. Quote. Receive. A simpler way to manage your quotations from request to delivery.">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/styles.css">
+  <title>Opening Colorways sign in</title>
+  <script>
+    (() => {
+      const login = location.protocol === "file:" || location.port === "5500"
+        ? "http://localhost/Colorways-PHP-Integration/Colorways/login.php"
+        : new URL("login.php", location.href).href;
+      location.replace(login);
+    })();
+  </script>
 </head>
-<body class="landing">
-
-  <header class="landing__bar">
-    <a class="logo" href="index.html" aria-label="Colorways home">
-      <img class="logo__img" src="Images/colorwaysLogo.jpg" alt="Colorways">
-    </a>
-    <nav class="landing__nav" aria-label="Main">
-      <a href="#how">How it works</a>
-      <a href="#contact">Contact</a>
-      <a class="btn landing__signin" href="http://localhost/Colorways-PHP-Integration/Colorways/login.php">Sign in</a>
-    </nav>
-  </header>
-
-  <main>
-    <section class="landing__hero">
-      <p class="landing__eyebrow">Colorways Office and School Supplies</p>
-      <h1 class="tagline"><span class="c-red">Request.</span> <span class="c-yellow">Quote.</span> <span class="c-blue">Receive.</span></h1>
-      <p class="landing__lead">A simpler way to manage your quotations from request to delivery.</p>
-      <div class="rainbow landing__rainbow"></div>
-      <div class="landing__cta">
-        <a class="btn landing__btn" href="http://localhost/Colorways-PHP-Integration/Colorways/login.php">Sign in to the workspace</a>
-        <a class="landing__link" href="#how">See how it works</a>
-      </div>
-    </section>
-
-    <section class="landing__steps" id="how" aria-labelledby="how-title">
-      <h2 id="how-title" class="landing__title">How it works</h2>
-      <div class="landing__grid">
-        <article class="step">
-          <div class="step__head">
-            <span class="step__icon step__icon--red" aria-hidden="true">✏️</span>
-            <h3>Request</h3>
-          </div>
-          <p>Submit your needs and tell us what products or services you're looking for.</p>
-        </article>
-        <article class="step">
-          <div class="step__head">
-            <span class="step__icon step__icon--yellow" aria-hidden="true">📘</span>
-            <h3>Quote</h3>
-          </div>
-          <p>Review clear pricing and receive a quotation tailored to your requirements.</p>
-        </article>
-        <article class="step">
-          <div class="step__head">
-            <span class="step__icon step__icon--blue" aria-hidden="true">🎨</span>
-            <h3>Receive</h3>
-          </div>
-          <p>Get your approved quotation by e-mail as a ready-to-print PDF, then your order on its way.</p>
-        </article>
-      </div>
-    </section>
-  </main>
-
-  <footer class="landing__foot" id="contact">
-    <p>0521 Arnaldo Highway, Brgy. Santiago, General Trias City, Cavite · (046) 4873741 / 09660042202</p>
-    <p>Having trouble signing in? Contact the developers at 986-989-698.</p>
-  </footer>
-
+<body>
+  <p>Opening Colorways sign in… If you are not redirected, use
+    <a href="http://localhost/Colorways-PHP-Integration/Colorways/login.php">the XAMPP login page</a>.
+  </p>
 </body>
 </html>
