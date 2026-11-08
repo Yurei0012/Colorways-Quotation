@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Opening Colorways sign in</title>
+  <script>
+    (() => {
+      if (location.protocol === "file:") {
+        document.addEventListener("DOMContentLoaded", () => {
+          document.querySelector("p").textContent =
+            "Open this page through Apache using its localhost URL so PHP can run.";
+        });
+        return;
+      }
+
+      const login = new URL("login.php", location.href);
+      if (location.port === "5500") {
+        login.protocol = "http:";
+        login.port = "";
+      }
+      location.replace(login.href);
+    })();
+  </script> 
+</head>
+<body>
+  <p>Opening Colorways sign in… If you are not redirected, use
+    <a href="login.php">the login page</a>.
+  </p>
+</body>
+</html>
