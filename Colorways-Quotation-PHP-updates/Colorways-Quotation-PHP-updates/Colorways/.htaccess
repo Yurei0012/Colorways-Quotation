@@ -1,0 +1,11 @@
+# Colorways on XAMPP (htdocs/Colorways)
+DirectoryIndex index.html login.php
+Options -Indexes
+
+# Never serve configuration or dependency files
+<FilesMatch "^(\.env.*|composer\.(json|lock)|README\.md|.*\.sql)$">
+  Require all denied
+</FilesMatch>
+
+# Keep helper folders private even when Apache serves the project
+RedirectMatch 403 (?i)/(vendor|includes|backend)(/|$)

@@ -1,0 +1,86 @@
+"""Tests for the PHP-mailer hand-off, idle sign-out, supplier safety and notifications."""
+import base64, json, os, sys, threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from app import create_app
+
+received, mode = [], {"fail": False}
+
+class Mock(BaseHTTPRequestHandler):
+    def do_POST(self):
+        payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        received.append((self.headers.get("X-Mail-Secret"), payload))
+        code, out = (500, {"ok": False, "error": "SMTP connect() failed."}) if mode["fail"] else (200, {"ok": True})
+        self.send_response(code); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(json.dumps(out).encode())
+    def log_message(self, *a): pass
+
+srv = HTTPServer(("127.0.0.1", 0), Mock); threading.Thread(target=srv.serve_forever, daemon=True).start()
+app = create_app({"DB_ENGINE": "sqlite", "SQLITE_PATH": ":memory:", "SECRET_KEY": "t", "MAIL_ENABLED": True,
+                  "MAIL_URL": f"http://127.0.0.1:{srv.server_port}/mailer.php", "MAIL_SECRET": "sec"})
+c = app.test_client(); fails = []
+def check(n, ok, x=""):
+    print(("PASS " if ok else "FAIL ") + n + ("" if ok else f" -> {x}")); ok or fails.append(n)
+def call(m, p, tok=None, hdr=None, **kw):
+    h = {"Authorization": f"Bearer {tok}"} if tok else {}; h.update(hdr or {})
+    r = getattr(c, m)("/api" + p, headers=h, **kw); return r.status_code, (r.get_json(silent=True) or {})
+
+A = call("post", "/auth/login", json={"account": "Admin", "password": "123456bro"})[1]["token"]
+s, d = call("post", "/employees", A, json={"name": "Ana", "email": "ana@x.com", "access": {"quotation": True, "saved": True}})
+secret, mail = received[-1]
+check("registration e-mail went to the PHP mailer with the shared secret", s == 201 and secret == "sec" and mail["to"] == "ana@x.com")
+check("e-mail carries username + temporary password", "ana@x.com" in mail["text"] and "Temporary password:" in mail["text"] and "login.php" in mail["html"])
+tmp = mail["text"].split("Temporary password: ")[1].split()[0]
+check("emailed password really works", call("post", "/auth/login", json={"account": "ana@x.com", "password": tmp})[0] == 200)
+check("response does not leak the password when the mail was sent", d["emailStatus"] == "sent" and "tempPassword" not in d)
+mode["fail"] = True
+s, d = call("post", "/employees", A, json={"name": "Bo", "email": "bo@x.com", "access": {"quotation": True}})
+check("mail failure: account still created, admin gets the password + reason", s == 201 and d["emailStatus"] == "failed" and d["tempPassword"] and "SMTP" in d["emailError"], d)
+mode["fail"] = False
+
+# quotation + attachment
+call("post", "/suppliers", A, json={"name": "S1"})
+item = {"name": "Pen", "brand": "", "sku": "P1", "category": "W", "supplier": "S1", "uom": "box", "stock": 5, "threshold": 1,
+        "supplierPrice": 10, "retailMarkup": 10, "wholesaleMarkup": 5, "specialMarkup": 2}
+I = call("post", "/inventory", A, json=item)[1]["item"]
+check("supplier in use cannot be deleted", call("delete", "/suppliers/1", A)[0] == 409)
+C = call("post", "/clients", A, json={"name": "Z", "company": "ZCo", "address": "Somewhere"})[1]["client"]
+Q = call("post", "/quotations", A, json={"clientId": C["id"], "items": [{"itemId": I["id"], "qty": 2, "unitPrice": 0}]})[1]["quotation"]
+s, d = call("post", f"/quotations/{Q['id']}/send", A, json={"to": "client@x.com"})
+secret, mail = received[-1]; att = mail["attachments"][0]
+check("quotation e-mail has a PDF attachment", s == 200 and att["mime"] == "application/pdf" and base64.b64decode(att["content"])[:5] == b"%PDF-" and att["filename"].endswith(".pdf"))
+mode["fail"] = True
+check("send fails loudly (502) when the mailer is down", call("post", f"/quotations/{Q['id']}/send", A, json={"to": "client@x.com"})[0] == 502)
+mode["fail"] = False
+
+# notifications
+n = call("get", "/notifications", A)[1]
+titles = [x["title"] for x in n["notifications"]]
+check("admin has unread notifications", n["unread"] > 0 and any("New quotation" in title for title in titles))
+check("client, inventory, supplier and employee changes are notified",
+      all(any(expected in title for title in titles) for expected in
+          ("Client added", "Inventory item added", "Supplier added", "New employee registered")))
+call("put", f"/clients/{C['id']}", A,
+     json={"name": "Z Updated", "company": "ZCo", "address": "Somewhere"})
+n = call("get", "/notifications", A)[1]
+check("client updates are notified", any("Client updated" in x["title"] for x in n["notifications"]))
+call("post", "/notifications/read", A); check("mark all read", call("get", "/notifications", A)[1]["unread"] == 0)
+
+# idle timeout
+check("default timeout visible to admin", call("get", "/settings/session", A)[1]["sessionTimeout"] == 30)
+check("rejects nonsense timeout", call("put", "/settings/session", A, json={"sessionTimeout": 5000})[0] == 400)
+check("admin sets timeout 1 minute", call("put", "/settings/session", A, json={"sessionTimeout": 1})[0] == 200)
+from db import get_db
+def age(minutes):
+    with app.app_context():
+        db = get_db(); db.run("UPDATE users SET last_seen = datetime('now', %s) WHERE role = %s", (f"-{minutes} minutes", "admin")); db.commit()
+age(5)
+check("background poll while idle does not keep the session alive", call("get", "/notifications", A, hdr={"X-Background": "1"})[0] == 401)
+check("idle token is rejected (401)", call("get", "/auth/me", A)[0] == 401)
+B = call("post", "/auth/login", json={"account": "Admin", "password": "123456bro"})[1]["token"]
+check("signing in again works", call("get", "/auth/me", B)[0] == 200)
+with app.app_context():
+    acts = [r["activity"] for r in get_db().all("SELECT activity FROM activity_logs")]
+check("timeout is logged as Session Timed Out", "Session Timed Out" in acts)
+check("timeout 0 turns it off", call("put", "/settings/session", B, json={"sessionTimeout": 0})[0] == 200)
+age(500); check("no idle limit when off", call("get", "/auth/me", B)[0] == 200)
+print(f"\n{len(fails)} failure(s)"); sys.exit(1 if fails else 0)
