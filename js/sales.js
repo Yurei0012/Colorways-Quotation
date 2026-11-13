@@ -67,6 +67,16 @@
     fromInput.value = toInput.value = "";
     load();
   });
+  $("#sales-export-pdf").addEventListener("click", async () => {
+    const query = new URLSearchParams();
+    if (fromInput.value) query.set("from", fromInput.value);
+    if (toInput.value) query.set("to", toInput.value);
+    try {
+      await api.download("GET", `/sales/pdf${query.toString() ? `?${query}` : ""}`, undefined, "Sales-Report.pdf");
+    } catch (error) {
+      reportError(error, "Could not export the sales report.");
+    }
+  });
 
   load();
   window.setInterval(() => { if (!document.hidden) load(fromInput.value, toInput.value); }, 60_000);

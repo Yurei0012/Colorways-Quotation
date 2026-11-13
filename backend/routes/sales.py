@@ -6,9 +6,10 @@ import re
 from collections import defaultdict
 from datetime import datetime, timezone
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, jsonify, request, Response
 
 from db import get_db, num
+from pdfgen import build_sales_pdf
 from security import SALE_STATUSES, fail, require
 
 bp = Blueprint("sales", __name__, url_prefix="/api")
@@ -19,7 +20,7 @@ def _day(value):
     return str(value)[:10]
 
 
-def build(db, start=None, end=None):
+def build(db, start=None, end=None, include_all_orders=False):
     """The whole report for quotations dated start..end (both optional, YYYY-MM-DD)."""
     where = "q.status IN (%s) AND q.delivery_status <> %%s" % ", ".join(["%s"] * len(SALE_STATUSES))
     params = list(SALE_STATUSES) + ["Cancelled"]
@@ -68,7 +69,7 @@ def build(db, start=None, end=None):
         "months": [{"month": k, **v} for k, v in sorted(months.items(), reverse=True)],
         "orders": [{"id": str(o["id"]), "quotationNo": o["quotation_no"], "company": o["company"], "client": o["client"],
                     "status": o["status"], "deliveryStatus": o["delivery_status"] or "", "date": _day(o["quote_date"]),
-                    "total": num(o["total"])} for o in orders[:100]],
+                    "total": num(o["total"])} for o in (orders if include_all_orders else orders[:100])],
     }
 
 
@@ -83,9 +84,23 @@ def overview(db):
 @require("inventory")
 def report():
     start, end = request.args.get("from", "").strip(), request.args.get("to", "").strip()
+    _validate_range(start, end)
+    return jsonify(build(get_db(), start or None, end or None))
+
+
+def _validate_range(start, end):
     for value in (start, end):
         if value and not DATE_RE.match(value):
             fail("Use the date format YYYY-MM-DD.")
     if start and end and start > end:
         fail("The start date must not be after the end date.")
-    return jsonify(build(get_db(), start or None, end or None))
+
+
+@bp.get("/sales/pdf")
+@require("inventory")
+def download_report():
+    start, end = request.args.get("from", "").strip(), request.args.get("to", "").strip()
+    _validate_range(start, end)
+    report_data = build(get_db(), start or None, end or None, include_all_orders=True)
+    return Response(build_sales_pdf(report_data), mimetype="application/pdf",
+                    headers={"Content-Disposition": 'attachment; filename="Sales-Report.pdf"'})

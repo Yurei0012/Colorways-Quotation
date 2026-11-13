@@ -131,6 +131,7 @@ page_start(['title' => 'Inventory', 'page' => 'inventory', 'access' => 'inventor
             <button class="button button--sm" type="submit">Apply</button>
             <button class="button button--ghost button--sm" type="button" id="sales-month">This month</button>
             <button class="button button--ghost button--sm" type="button" id="sales-all">All time</button>
+            <button class="button button--ghost button--sm" type="button" id="sales-export-pdf">Export PDF</button>
           </form>
         </header>
 

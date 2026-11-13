@@ -53,6 +53,8 @@
     $("#sales-total-note").textContent = `${plural(s.orders, "ordered quotation")} · ${plural(s.units, "unit")} sold`;
     $("#sales-month").textContent = currency.format(s.thisMonth.revenue);
     $("#sales-month-note").textContent = plural(s.thisMonth.orders, "ordered quotation") + " this month";
+    $("#sales-orders").textContent = s.orders.toLocaleString();
+    $("#sales-orders-note").textContent = plural(s.units, "unit") + " sold";
     $("#sales-delivered").textContent = currency.format(s.delivered.revenue);
     $("#sales-delivered-note").textContent = plural(s.delivered.orders, "delivered quotation");
     $("#sales-awaiting").textContent = currency.format(s.awaiting.revenue);

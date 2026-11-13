@@ -52,8 +52,13 @@ page_start(['title' => 'Dashboard', 'page' => 'dashboard', 'role' => 'admin', 'c
           <strong id="sales-month" class="dashboard-stat__value">—</strong>
           <p id="sales-month-note">From ordered quotations</p>
         </article>
+        <article class="dashboard-stat dashboard-stat--red">
+          <div class="dashboard-stat__label"><span class="dashboard-stat__icon"><i data-icon="list"></i></span><span>Ordered Quotations</span><i class="dashboard-stat__dot"></i></div>
+          <strong id="sales-orders" class="dashboard-stat__value">—</strong>
+          <p id="sales-orders-note">Loading quotations…</p>
+        </article>
         <article class="dashboard-stat dashboard-stat--blue">
-          <div class="dashboard-stat__label"><span class="dashboard-stat__icon"><i data-icon="box"></i></span><span>Delivered</span><i class="dashboard-stat__dot"></i></div>
+          <div class="dashboard-stat__label"><span class="dashboard-stat__icon"><i data-icon="box"></i></span><span>Delivered Quotations</span><i class="dashboard-stat__dot"></i></div>
           <strong id="sales-delivered" class="dashboard-stat__value">—</strong>
           <p id="sales-delivered-note">Quotations marked Delivered</p>
         </article>
