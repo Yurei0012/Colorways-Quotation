@@ -1,0 +1,531 @@
+/* Colorways workspace shell — shared by every page after sign-in.
+   Renders the hover-expanding sidebar (admin or employee version), fills in the
+   signed-in user, and exposes small helpers (icons, toast, data store) on
+   window.Colorways. */
+(() => {
+  "use strict";
+
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+  // auth.js already redirects signed-out visitors; this is a second check.
+  const session = window.ColorwaysAuth && window.ColorwaysAuth.session();
+  if (!session) {
+    window.location.replace("login.php");
+    return;
+  }
+
+  /* ---------- Helpers ---------- */
+
+  const escapeHtml = (value) =>
+    String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  const PATHS = {
+    users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+    grid: '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
+    box: '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
+    clients: '<rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="10" r="2.5"/><path d="M7.5 17c.8-2 2.6-3 4.5-3s3.7 1 4.5 3"/>',
+    cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/><path d="m9.5 13.5 2 2 4-4"/>',
+    sliders: '<circle cx="8" cy="7" r="2.5"/><path d="M12 7h8M4 7h1.5"/><circle cx="16" cy="17" r="2.5"/><path d="M4 17h9.5M18.5 17H20"/>',
+    back: '<path d="M19 12H5M12 19l-7-7 7-7"/>',
+    eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+    eyeOff: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><line x1="4" y1="20" x2="20" y2="4"/>',
+    trash: '<path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="m19 6-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/>',
+    check: '<path d="M20 6 9 17l-5-5"/>',
+    undo: '<path d="M3 7v6h6"/><path d="M3 13a9 9 0 1 0 3-7.7L3 8"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+    list: '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    shield: '<path d="M12 3 4 6v6c0 4.5 3.2 8 8 9 4.8-1 8-4.5 8-9V6l-8-3z"/><path d="m9 12 2 2 4-4"/>',
+    lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+    userCircle: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="10" r="3.5"/><path d="M18 19.5a6 6 0 0 0-12 0"/>',
+    asterisk: '<path d="M12 5v14"/><path d="m5.5 8.5 13 7"/><path d="m18.5 8.5-13 7"/>',
+    database: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/>',
+    mail: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a2 2 0 0 1-2.06 0L2 7"/>',
+    pageFooter: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M5 15h14"/><path d="M9 18h6"/>',
+    moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/>',
+    arrowRight: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+    chevronDown: '<path d="m6 9 6 6 6-6"/>',
+    archive: '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8"/><path d="M10 12h4"/>',
+    clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+    bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>',
+    download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>',
+    send: '<path d="m22 2-11 11"/><path d="M22 2 15 22l-4-9-9-4z"/>',
+    expand: '<path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/>',
+    shrink: '<path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="m14 10 7-7"/><path d="m3 21 7-7"/>',
+    x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+    pencil: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+  };
+
+  function icon(name, size = 16) {
+    return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${PATHS[name] || ""}</svg>`;
+  }
+
+  function hydrateIcons(root = document) {
+    $$("[data-icon]", root).forEach((el) => {
+      el.innerHTML = icon(el.dataset.icon, Number(el.dataset.size) || 16);
+    });
+  }
+
+  let toastHost = null;
+  function toast(message, ms = 2600) {
+    if (!toastHost) {
+      toastHost = document.createElement("div");
+      toastHost.className = "toast-host";
+      toastHost.setAttribute("role", "status");
+      toastHost.setAttribute("aria-live", "polite");
+      document.body.append(toastHost);
+    }
+    const el = document.createElement("div");
+    el.className = "toast";
+    el.textContent = message;
+    toastHost.append(el);
+    setTimeout(() => el.remove(), ms);
+  }
+
+  /* ---------- Workspace access ticks ---------- */
+
+  // The workspaces the administrator can switch on or off for each employee, in the order the
+  // Edit Access dropdown lists them. The keys come from auth.js; the server enforces them.
+  const ACCESS_LABELS = {
+    quotation: "Quotation",
+    inventory: "Inventory",
+    saved: "Saved Quotations",
+    clients: "Clients",
+    settings: "Settings",
+  };
+  const ACCESS = window.ColorwaysAuth.accessKeys.map((key) => ({ key, label: ACCESS_LABELS[key] || key }));
+
+  const api = window.ColorwaysAPI;
+
+  /** Shows the server's message (or `fallback`) as a toast. Returns the message. */
+  function reportError(error, fallback = "Something went wrong. Please try again.") {
+    const message = (error && error.message) || fallback;
+    toast(message, 4500);
+    return message;
+  }
+
+  /* ---------- Sidebar ---------- */
+
+  const isAdmin = session.role === "admin";
+
+  // Every workspace in the sidebar. Each key is one of the Edit Access ticks, and each has its own
+  // page (auth.js knows which). A page's data-page attribute must equal its `key` here, which is
+  // how the sidebar knows which item to highlight.
+  const WORKSPACES = [
+    { key: "quotation", label: "Quotation", icon: "grid" },
+    { key: "inventory", label: "Inventory", icon: "box" },
+    { key: "clients", label: "Clients", icon: "clients" },
+    { key: "saved", label: "Saved Quotations", icon: "cloud" },
+    { key: "settings", label: "Settings", icon: "sliders" },
+  ].map((workspace) => ({ ...workspace, href: window.ColorwaysAuth.pageFor(workspace.key) }));
+
+  // The administrator sees everything; an employee sees only the workspaces the admin ticked
+  // for them, and never the Employees section (that page is admin-only).
+  const canOpen = (workspace) => isAdmin || Boolean(session.access[workspace.key]);
+
+  const NAV = [];
+  if (isAdmin) {
+    NAV.push(
+      { label: "Dashboard", icon: "database", href: "dashboard.php", pages: ["dashboard"] },
+      { label: "Employees", icon: "users", href: "employees.php", pages: ["employees", "log"] },
+    );
+  }
+  NAV.push(...WORKSPACES
+    .filter(canOpen)
+    .map((w) => ({ label: w.label, icon: w.icon, href: w.href, pages: w.href ? [w.key] : undefined })));
+  if (isAdmin) NAV.push({ label: "Archive", icon: "archive", href: "archive.php", pages: ["archive"] });
+
+  function renderSidebar() {
+    const host = $("#sidebar");
+    if (!host) return;
+    const page = document.body.dataset.page;
+
+    const items = NAV.map((item) => {
+      const active = Boolean(item.pages && item.pages.includes(page));
+      const inner = `${icon(item.icon, 20)}<span>${item.label}</span>`;
+      return item.href
+        ? `<a class="nav-item${active ? " is-active" : ""}" href="${item.href}"${active ? ' aria-current="page"' : ""} title="${item.label}">${inner}</a>`
+        : `<button class="nav-item" type="button" data-soon="${item.label}" title="${item.label}">${inner}</button>`;
+    }).join("");
+
+    host.innerHTML = `
+      <a class="logo sidebar__logo" href="${window.ColorwaysAuth.homeFor(session)}" aria-label="Colorways">
+        <img class="logo__img" src="Images/colorwaysLogo.jpg" alt="Colorways">
+      </a>
+      <nav class="sidebar__nav" aria-label="Workspace">${items}</nav>
+      <div class="sidebar__foot">
+        <hr class="sidebar__rule">
+        <button class="nav-item" type="button" data-logout title="Back to login">${icon("back", 20)}<span>Back to login</span></button>
+        <div class="sidebar__bar rainbow" aria-hidden="true"></div>
+      </div>`;
+
+    host.addEventListener("click", (event) => {
+      const soon = event.target.closest("[data-soon]");
+      if (soon) {
+        toast(`${soon.dataset.soon} isn't part of this prototype yet.`);
+        return;
+      }
+      if (event.target.closest("[data-logout]")) {
+        window.ColorwaysAuth.signOut();
+        window.location.href = "login.php";
+      }
+    });
+  }
+
+  /* ---------- Page wiring ---------- */
+
+  renderSidebar();
+  hydrateIcons();
+
+  // Ask the server who this really is. If an admin changed this account's access (or removed it)
+  // since the page opened, the page follows straight away.
+  window.ColorwaysAuth.refresh().then((fresh) => {
+    if (!fresh) return;
+    const same = JSON.stringify(fresh.access) === JSON.stringify(session.access) && fresh.role === session.role;
+    if (!same) window.location.reload();
+    $$("[data-user-email]").forEach((el) => { el.textContent = fresh.email; });
+  });
+
+  $$("[data-user-email]").forEach((el) => { el.textContent = session.email; });
+  $$("[data-user-initial]").forEach((el) => { el.textContent = session.email.charAt(0).toUpperCase(); });
+  $$("[data-user-badge]").forEach((el) => { el.textContent = isAdmin ? "Admin Access" : (el.dataset.employeeLabel || "Employee"); });
+
+  // Any [data-close] button closes its dialog; clicking the backdrop does too.
+  document.addEventListener("click", (event) => {
+    const closer = event.target.closest("[data-close]");
+    if (closer) {
+      const dialog = closer.closest("dialog");
+      if (dialog) dialog.close();
+      return;
+    }
+    if (event.target instanceof HTMLDialogElement && event.target.classList.contains("modal")) {
+      event.target.close();
+    }
+  });
+
+  // One-shot message that survives a page change (e.g. "Maria was added." after Register).
+  const FLASH_KEY = "colorways.flash";
+
+  function flash(message) {
+    try { sessionStorage.setItem(FLASH_KEY, message); } catch (_) { /* ignore */ }
+  }
+
+  try {
+    const pending = sessionStorage.getItem(FLASH_KEY);
+    if (pending) {
+      sessionStorage.removeItem(FLASH_KEY);
+      toast(pending);
+    }
+  } catch (_) { /* ignore */ }
+
+  // Shows (or clears, when text is empty) the inline error under a form field.
+  function fieldError(input, text) {
+    const field = input.closest(".field");
+    const error = field && field.querySelector(".field__error");
+    if (text) {
+      input.setAttribute("aria-invalid", "true");
+      if (error) {
+        error.textContent = text;
+        error.hidden = false;
+      }
+    } else {
+      input.removeAttribute("aria-invalid");
+      if (error) {
+        error.textContent = "";
+        error.hidden = true;
+      }
+    }
+  }
+
+  /* ---------- "Edit Access" dropdown (Register + Employees) ---------- */
+
+  // A button that opens a checklist of every workspace. Build the markup with accessMenu.html(),
+  // put it on the page, and call accessMenu.bind() once on an element that contains it (rows can be
+  // re-rendered afterwards). Read the ticks back with accessMenu.read(menuElement).
+  //
+  // The checklist is position: fixed so the Employees table (which scrolls sideways) can't clip it.
+  // The checkboxes keep data-access="<key>", so a page can listen for "change" on them as usual.
+  const accessMenu = (() => {
+    let open = null; // the menu whose checklist is showing
+
+    const read = (menu) => {
+      const ticks = {};
+      $$("input[data-access]", menu).forEach((box) => { ticks[box.dataset.access] = box.checked; });
+      return ticks;
+    };
+
+    // Marks the menu while nothing is ticked (CSS shows the "Restricted" tag / hint).
+    const sync = (menu) => menu.toggleAttribute("data-empty", !Object.values(read(menu)).some(Boolean));
+
+    /**
+     * Markup for one menu. `access` is { key: boolean }. `id` must be unique on the page.
+     * `owner` names the employee for screen readers; `hint` (optional) is a sentence shown under
+     * the button while nothing is ticked — without it a small "Restricted" tag is shown instead.
+     */
+    function html(access, { id, owner = "", hint = "", inline = false } = {}) {
+      const rows = ACCESS.map(({ key, label }) =>
+        `<label class="access-menu__row"><span>${label}</span><input type="checkbox" data-access="${key}"${access && access[key] ? " checked" : ""}></label>`
+      ).join("");
+      const empty = !ACCESS.some(({ key }) => access && access[key]);
+      if (inline) {
+        // A plain checklist (used in the Register panel) so nothing floats over the Register button.
+        return `
+        <div class="access-menu access-menu--inline" data-access-menu${empty ? " data-empty" : ""}>
+          <div class="access-inline" role="group" aria-label="Workspace access">${rows}</div>
+          ${hint ? `<p class="access-menu__hint">${escapeHtml(hint)}</p>` : ""}
+        </div>`;
+      }
+      const buttonName = owner ? ` aria-label="Edit access for ${escapeHtml(owner)}"` : "";
+      const groupName = owner ? `Workspace edit access for ${owner}` : "Workspace access";
+      return `
+        <div class="access-menu" data-access-menu${empty ? " data-empty" : ""}>
+          <button class="access-menu__btn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="${escapeHtml(id)}"${buttonName}>
+            <span>Edit Access</span>${icon("chevronDown", 14)}
+          </button>
+          ${hint ? `<p class="access-menu__hint">${escapeHtml(hint)}</p>` : '<span class="access-menu__flag">Restricted</span>'}
+          <div class="access-menu__panel" id="${escapeHtml(id)}" role="group" aria-label="${escapeHtml(groupName)}" hidden>${rows}</div>
+        </div>`;
+    }
+
+    function place(menu) {
+      const button = $(".access-menu__btn", menu);
+      const panel = $(".access-menu__panel", menu);
+      const rect = button.getBoundingClientRect();
+      const gap = 4;
+      const room = panel.offsetHeight + gap + 8;
+      // Open downwards unless that would run off the screen and there is more room above.
+      const up = window.innerHeight - rect.bottom < room && rect.top > window.innerHeight - rect.bottom;
+      const top = up ? rect.top - panel.offsetHeight - gap : rect.bottom + gap;
+      const left = Math.max(8, Math.min(rect.left, window.innerWidth - panel.offsetWidth - 8));
+      panel.style.top = `${Math.round(top)}px`;
+      panel.style.left = `${Math.round(left)}px`;
+    }
+
+    function setOpen(menu, on) {
+      $(".access-menu__btn", menu).setAttribute("aria-expanded", String(on));
+      $(".access-menu__panel", menu).hidden = !on;
+      menu.classList.toggle("is-open", on);
+      if (on) {
+        open = menu;
+        place(menu);
+      } else if (open === menu) {
+        open = null;
+      }
+    }
+
+    const closeOpen = () => { if (open) setOpen(open, false); };
+
+    // Page-wide: click elsewhere closes it; scrolling or resizing keeps it attached to its button.
+    document.addEventListener("click", (event) => {
+      if (open && !open.contains(event.target)) closeOpen();
+    });
+    const follow = () => { if (open) place(open); };
+    window.addEventListener("resize", follow);
+    window.addEventListener("scroll", follow, true);
+
+    /** Wires every menu inside `root`, now and after later re-renders. Call once per root. */
+    function bind(root) {
+      root.addEventListener("click", (event) => {
+        const button = event.target.closest(".access-menu__btn");
+        if (!button || !root.contains(button)) return;
+        const menu = button.closest("[data-access-menu]");
+        const wasOpen = menu === open;
+        closeOpen();
+        if (!wasOpen) setOpen(menu, true);
+      });
+
+      root.addEventListener("change", (event) => {
+        const menu = event.target.closest("[data-access-menu]");
+        if (menu && event.target.matches("input[data-access]")) sync(menu);
+      });
+
+      root.addEventListener("keydown", (event) => {
+        if (event.key !== "Escape" || !open || !root.contains(open)) return;
+        const button = $(".access-menu__btn", open);
+        closeOpen();
+        button.focus();
+      });
+
+      // Tabbing out of an open menu closes it.
+      root.addEventListener("focusout", (event) => {
+        const menu = event.target.closest && event.target.closest("[data-access-menu]");
+        if (menu && menu === open && event.relatedTarget && !menu.contains(event.relatedTarget)) closeOpen();
+      });
+    }
+
+    return { html, bind, read, sync };
+  })();
+
+  /* ---------- Idle sign-out ---------- */
+  // The administrator picks the idle time in Settings (0 = never). Activity in ANY open tab keeps the
+  // session alive; while the person is active the server is told every so often so it agrees.
+
+  (() => {
+    const auth = window.ColorwaysAuth;
+    const KEY = "colorways.activity";
+    let lastWrite = 0;
+    let lastPing = Date.now();
+    let touched = false;
+
+    const stamp = () => {
+      lastWrite = Date.now();
+      try { localStorage.setItem(KEY, String(lastWrite)); } catch (_) { /* ignore */ }
+    };
+    const onActivity = () => {
+      touched = true;
+      if (Date.now() - lastWrite > 3000) stamp();
+    };
+    ["mousemove", "mousedown", "keydown", "scroll", "touchstart", "click"].forEach((name) =>
+      window.addEventListener(name, onActivity, { passive: true, capture: true }));
+    stamp();
+
+    function lastActive() {
+      try { return Number(localStorage.getItem(KEY)) || lastWrite; } catch (_) { return lastWrite; }
+    }
+
+    function timeOut() {
+      api.post("/auth/timeout", {}, { keepalive: true }).catch(() => {});
+      auth.setNotice("idle");
+      api.clearSession();
+      window.location.replace("login.php");
+    }
+
+    setInterval(() => {
+      const minutes = auth.sessionTimeout();
+      if (!minutes) return;
+      if (Date.now() - lastActive() > minutes * 60000) { timeOut(); return; }
+      if (touched && Date.now() - lastPing > Math.min(60000, minutes * 20000)) {
+        touched = false;
+        lastPing = Date.now();
+        auth.refresh();
+      }
+    }, 5000);
+  })();
+
+  /* ---------- Notification bell ---------- */
+
+  (() => {
+    const host = $("#bell-host");
+    if (!host) return;
+    host.innerHTML = `
+      <button class="bell__btn" type="button" aria-label="Notifications" aria-haspopup="true" aria-expanded="false">${icon("bell", 18)}<span class="bell__count" hidden>0</span></button>
+      <div class="bell__panel" hidden>
+        <header class="bell__head"><strong>Notifications</strong><button class="text-btn" type="button" data-read-all>Mark all read</button></header>
+        <ul class="bell__list" role="list"></ul>
+      </div>`;
+    const button = $(".bell__btn", host);
+    const badge = $(".bell__count", host);
+    const panel = $(".bell__panel", host);
+    const list = $(".bell__list", host);
+    // Banners ("text message" pop-ups): remember the newest notification already announced in this browser
+    // tab, so moving between pages never replays old ones and a brand-new session doesn't replay history.
+    const SHOWN_KEY = "colorways.notif.lastShown";
+    let lastShown = 0;
+    let primed = false;
+    try {
+      const stored = sessionStorage.getItem(SHOWN_KEY);
+      primed = stored !== null;
+      lastShown = Number(stored) || 0;
+    } catch (_) { /* storage blocked: banners still work for this page */ }
+    const remember = (id) => {
+      lastShown = id;
+      try { sessionStorage.setItem(SHOWN_KEY, String(id)); } catch (_) { /* ignore */ }
+    };
+
+    const BANNER_ICONS = { lowstock: "box", inventory: "box", approval: "check", sent: "send", revision: "pencil", quotation: "list", settings: "shield" };
+    let bannerHost = null;
+
+    function showBanner(n) {
+      if (!bannerHost) {
+        bannerHost = document.createElement("div");
+        bannerHost.className = "msg-host";
+        bannerHost.setAttribute("aria-live", "assertive");
+        document.body.append(bannerHost);
+      }
+      while (bannerHost.children.length >= 3) bannerHost.firstElementChild.remove();
+      const el = document.createElement("a");
+      el.className = `msg msg--${/^[a-z]+$/.test(n.kind) ? n.kind : "info"}`;
+      el.href = n.link || "#";
+      el.setAttribute("role", "alert");
+      el.innerHTML = `
+        <span class="msg__icon" aria-hidden="true">${icon(BANNER_ICONS[n.kind] || "bell", 18)}</span>
+        <span class="msg__body">
+          <span class="msg__top"><span class="msg__app">Colorways</span><time>now</time></span>
+          <strong class="msg__title">${escapeHtml(n.title)}</strong>
+          ${n.message ? `<span class="msg__text">${escapeHtml(n.message)}</span>` : ""}
+        </span>
+        <button class="msg__close" type="button" aria-label="Dismiss">${icon("x", 14)}</button>`;
+      let timer = 0;
+      const close = () => {
+        clearTimeout(timer);
+        el.classList.add("is-leaving");
+        setTimeout(() => el.remove(), 220);
+      };
+      const arm = () => { clearTimeout(timer); timer = setTimeout(close, n.kind === "lowstock" ? 12000 : 7000); };
+      el.addEventListener("mouseenter", () => clearTimeout(timer));
+      el.addEventListener("mouseleave", arm);
+      $(".msg__close", el).addEventListener("click", (event) => { event.preventDefault(); event.stopPropagation(); close(); });
+      el.addEventListener("click", () => { api.post("/notifications/read", {}, { keepalive: true }).catch(() => {}); });
+      bannerHost.append(el);
+      arm();
+    }
+
+    function ago(iso) {
+      const seconds = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+      if (!Number.isFinite(seconds)) return "";
+      if (seconds < 60) return "just now";
+      if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
+      if (seconds < 86400) return `${Math.floor(seconds / 3600)} h ago`;
+      return new Date(iso).toLocaleDateString();
+    }
+
+    function paint(data) {
+      badge.hidden = !data.unread;
+      badge.textContent = data.unread > 99 ? "99+" : String(data.unread);
+      list.innerHTML = data.notifications.length
+        ? data.notifications.map((n) => `<li><a class="bell__item${n.read ? "" : " is-unread"}" href="${escapeHtml(n.link || "#")}"><strong>${escapeHtml(n.title)}</strong>${n.message ? `<span>${escapeHtml(n.message)}</span>` : ""}<time>${escapeHtml(ago(n.createdAt))}</time></a></li>`).join("")
+        : `<li class="bell__empty">You're all caught up.</li>`;
+      const newest = data.notifications.reduce((top, n) => Math.max(top, Number(n.id) || 0), 0);
+      if (!primed) {
+        primed = true;
+        remember(newest);
+      } else {
+        data.notifications
+          .filter((n) => !n.read && Number(n.id) > lastShown)
+          .sort((a, b) => Number(a.id) - Number(b.id))
+          .slice(-3)
+          .forEach(showBanner);
+        if (newest > lastShown) remember(newest);
+      }
+    }
+
+    async function load() {
+      try { paint(await api.get("/notifications", { background: true })); } catch (_) { /* offline: keep what is shown */ }
+    }
+
+    function setOpen(open) {
+      panel.hidden = !open;
+      button.setAttribute("aria-expanded", String(open));
+    }
+
+    async function readAll() {
+      try { await api.post("/notifications/read", {}); } catch (_) { return; }
+      await load();
+    }
+
+    button.addEventListener("click", () => setOpen(panel.hidden));
+    $("[data-read-all]", host).addEventListener("click", readAll);
+    list.addEventListener("click", (event) => {
+      if (event.target.closest(".bell__item")) api.post("/notifications/read", {}, { keepalive: true }).catch(() => {});
+    });
+    document.addEventListener("click", (event) => { if (!host.contains(event.target)) setOpen(false); });
+    document.addEventListener("keydown", (event) => { if (event.key === "Escape") setOpen(false); });
+
+    load();
+    setInterval(load, 10000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+  })();
+
+  window.Colorways = Object.freeze({ $, $$, icon, hydrateIcons, escapeHtml, toast, flash, fieldError, api, reportError, ACCESS, WORKSPACES, canOpen, isAdmin, accessMenu });
+})();
