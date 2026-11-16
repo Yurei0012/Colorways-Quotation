@@ -1,48 +1,30 @@
-/* Colorways Quotation System — behaviour for sign-in + forgot password.
-   Swap the stubs in the `api` object for real requests when the backend is ready. */
+/* Colorways Quotation System — behaviour for sign-in + forgot password (talks to the Flask API). */
 (() => {
   "use strict";
 
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
-  /* ---------- Server authentication ---------- */
+  /* ---------- API ---------- */
+
+    const http = window.ColorwaysAPI;
+
   const api = {
+    // Real sign-in against the Flask server (MySQL accounts).
     async signIn({ account, password }) {
-      const response = await fetch("/api/auth/login", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ account, password }),
-      });
-      const identity = await response.json();
-      if (!response.ok) throw new Error(identity.error || "Incorrect account or password.");
-      if (!window.ColorwaysAuth.start(identity)) {
-        await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
-        throw new Error("Your browser is blocking session storage, so sign-in can't continue.");
+      try {
+        return await window.ColorwaysAuth.signIn(account, password);
+      } catch (error) {
+        if (error.restricted) {
+          const restricted = new Error(window.ColorwaysAuth.RESTRICTED_MESSAGE);
+          restricted.restricted = true;
+          throw restricted;
+        }
+        throw error;
       }
-      return identity;
     },
-    async sendCode(email) {
-      const response = await fetch("/api/auth/forgot-password", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email }),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Unable to send a reset code.");
-    },
-    async resetPassword(payload) {
-      const response = await fetch("/api/auth/reset-password", {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Unable to reset the password.");
-    },
+    sendCode: (email) => http.post("/auth/forgot/send-code", { email }, { anonymous: true }),
+    resetPassword: ({ email, code, password }) => http.post("/auth/forgot/reset", { email, code, password }, { anonymous: true }),
   };
 
   /* ---------- Helpers ---------- */
@@ -146,8 +128,8 @@
 
   /* ---------- Show / hide password ---------- */
 
-  $$("[data-toggle-password], .input-wrap .eye").forEach((button) => {
-    const input = document.getElementById(button.dataset.togglePassword) || $(".input", button.closest(".input-wrap"));
+  $$("[data-toggle-password]").forEach((button) => {
+    const input = document.getElementById(button.dataset.togglePassword);
     if (!input) return;
 
     button.addEventListener("click", () => {
@@ -196,7 +178,7 @@
       let redirecting = false;
       setBusy(submit, true, "Signing in…");
       try {
-        const identity = await api.signIn({ account: account.value.trim(), password: password.value });
+        await api.signIn({ account: account.value.trim(), password: password.value });
         showMessage(message, "Signed in. Redirecting…", "success");
         redirecting = true;
         window.location.href = window.ColorwaysAuth.homeFor(window.ColorwaysAuth.session());
@@ -214,9 +196,12 @@
     });
 
     // Sent back here because an admin removed this employee's last access while they were signed in.
-    if (window.ColorwaysAuth.takeNotice() === "restricted") {
+    const notice = window.ColorwaysAuth.takeNotice();
+    if (notice === "restricted") {
       showMessage(message, window.ColorwaysAuth.RESTRICTED_MESSAGE, "error");
       showRestrictedPopup(() => account.focus());
+    } else if (notice === "idle") {
+      showMessage(message, "You were signed out because the system was left idle. Please sign in again.", "error");
     }
   }
 
@@ -269,10 +254,12 @@
 
       setBusy(sendCode, true, "Sending…");
       try {
-        await api.sendCode(value);
+        const result = await api.sendCode(value);
         setBusy(sendCode, false);
         startCooldown();
-        showMessage(message, `We sent a verification code to ${value}.`, "success");
+        showMessage(message, result.delivery === "console"
+          ? `If ${value} has an account, a code was created. E-mail isn't set up yet, so it was printed in the server's terminal window.`
+          : `If ${value} has an account, we sent a verification code to it.`, "success");
         code.focus();
       } catch (error) {
         setBusy(sendCode, false);
@@ -286,7 +273,7 @@
       hideMessage(message);
 
       if (!isEmail(email.value.trim())) setError(email, "Enter a valid work email.");
-      if (!/^\d{4,8}$/.test(code.value.trim())) setError(code, "Enter the verification code from your email.");
+      if (!/^\d{6}$/.test(code.value.trim())) setError(code, "Enter the verification code from your email.");
       if (newPassword.value.length < 8) setError(newPassword, "Use at least 8 characters.");
       if (confirmPassword.value !== newPassword.value) setError(confirmPassword, "Passwords don't match.");
       if ($("[aria-invalid='true']", forgotForm)) return focusFirstInvalid(forgotForm);
@@ -300,7 +287,7 @@
         });
         showMessage(message, "Password updated. Redirecting to sign in…", "success");
         confirm.disabled = true;
-        setTimeout(() => { window.location.href = "index.html"; }, 1500);
+        setTimeout(() => { window.location.href = "login.php"; }, 1500);
       } catch (error) {
         setBusy(confirm, false);
         showMessage(message, error.message || "Couldn't reset your password. Please try again.", "error");

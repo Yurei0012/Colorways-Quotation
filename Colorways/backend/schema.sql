@@ -1,0 +1,182 @@
+-- Generated from backend/db.py (the server creates all of this by itself on first start)
+CREATE DATABASE IF NOT EXISTS colorways CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE colorways;
+
+CREATE TABLE IF NOT EXISTS users (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  role VARCHAR(20) NOT NULL,
+  account VARCHAR(190) NOT NULL UNIQUE,
+  name VARCHAR(120) NOT NULL DEFAULT '',
+  email VARCHAR(190) NOT NULL UNIQUE,
+  password_hash VARCHAR(255) NOT NULL,
+  password_enc TEXT NULL,
+  must_change TINYINT NOT NULL DEFAULT 0,
+  last_seen DATETIME NULL,
+  access_quotation TINYINT NOT NULL DEFAULT 0,
+  access_inventory TINYINT NOT NULL DEFAULT 0,
+  access_saved TINYINT NOT NULL DEFAULT 0,
+  access_clients TINYINT NOT NULL DEFAULT 0,
+  access_settings TINYINT NOT NULL DEFAULT 0,
+  created_at DATETIME NOT NULL,
+  updated_at DATETIME NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS suppliers (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(120) NOT NULL UNIQUE,
+  created_at DATETIME NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS inventory_items (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(160) NOT NULL,
+  brand VARCHAR(120) NOT NULL DEFAULT '',
+  sku VARCHAR(60) NOT NULL,
+  category VARCHAR(80) NOT NULL DEFAULT 'Uncategorized',
+  supplier_id INT NULL,
+  stock INT NOT NULL DEFAULT 0,
+  uom VARCHAR(30) NOT NULL DEFAULT 'pc',
+  supplier_price DECIMAL(12,2) NOT NULL DEFAULT 0,
+  retail_markup DECIMAL(8,2) NOT NULL DEFAULT 10,
+  wholesale_markup DECIMAL(8,2) NOT NULL DEFAULT 5,
+  special_markup DECIMAL(8,2) NOT NULL DEFAULT 2,
+  retail_price DECIMAL(12,2) NOT NULL DEFAULT 0,
+  wholesale_price DECIMAL(12,2) NOT NULL DEFAULT 0,
+  special_price DECIMAL(12,2) NOT NULL DEFAULT 0,
+  supplier_link VARCHAR(500) NOT NULL DEFAULT '',
+  threshold INT NOT NULL DEFAULT 8,
+  notes TEXT NULL,
+  image LONGTEXT NULL,
+  sort_order INT NOT NULL DEFAULT 0,
+  created_at DATETIME NOT NULL,
+  updated_at DATETIME NOT NULL,
+  FOREIGN KEY (supplier_id) REFERENCES suppliers(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS clients (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(120) NOT NULL,
+  company VARCHAR(160) NOT NULL,
+  company_code VARCHAR(20) NOT NULL DEFAULT '',
+  tin_number VARCHAR(40) NOT NULL DEFAULT '',
+  address TEXT NOT NULL,
+  mobile VARCHAR(40) NOT NULL DEFAULT '',
+  landline VARCHAR(40) NOT NULL DEFAULT '',
+  designation VARCHAR(100) NOT NULL DEFAULT '',
+  industry VARCHAR(100) NOT NULL DEFAULT '',
+  payment_terms VARCHAR(100) NOT NULL DEFAULT '',
+  created_at DATETIME NOT NULL,
+  updated_at DATETIME NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS quotations (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  quotation_no VARCHAR(20) NOT NULL UNIQUE,
+  client_id INT NULL,
+  client VARCHAR(160) NOT NULL DEFAULT '',
+  company VARCHAR(160) NOT NULL DEFAULT '',
+  contact VARCHAR(255) NOT NULL DEFAULT '',
+  address TEXT NULL,
+  mobile VARCHAR(40) NOT NULL DEFAULT '',
+  designation VARCHAR(100) NOT NULL DEFAULT '',
+  payment VARCHAR(100) NOT NULL DEFAULT '',
+  wholesale TINYINT NOT NULL DEFAULT 0,
+  total DECIMAL(14,2) NOT NULL DEFAULT 0,
+  status VARCHAR(20) NOT NULL DEFAULT 'Pending',
+  quote_date DATE NOT NULL,
+  valid_until DATE NOT NULL,
+  saved_at DATETIME NOT NULL,
+  updated_at DATETIME NOT NULL,
+  created_by VARCHAR(160) NOT NULL DEFAULT '',
+  created_by_id INT NULL,
+  revision_request TEXT NULL,
+  approval_status VARCHAR(20) NOT NULL DEFAULT 'none',
+  approval_by VARCHAR(160) NOT NULL DEFAULT '',
+  approval_at DATETIME NULL,
+  sent_to VARCHAR(190) NOT NULL DEFAULT '',
+  sent_at DATETIME NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS quotation_items (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  quotation_id INT NOT NULL,
+  line_no INT NOT NULL DEFAULT 0,
+  item_id INT NULL,
+  name VARCHAR(200) NOT NULL,
+  brand VARCHAR(120) NOT NULL DEFAULT '',
+  uom VARCHAR(30) NOT NULL DEFAULT '',
+  description VARCHAR(255) NOT NULL DEFAULT '',
+  qty INT NOT NULL DEFAULT 1,
+  unit_price DECIMAL(12,2) NOT NULL DEFAULT 0,
+  amount DECIMAL(14,2) NOT NULL DEFAULT 0,
+  FOREIGN KEY (quotation_id) REFERENCES quotations(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS presets (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(80) NOT NULL,
+  items LONGTEXT NOT NULL,
+  created_by VARCHAR(160) NOT NULL DEFAULT '',
+  created_at DATETIME NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS activity_logs (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NULL,
+  employee VARCHAR(160) NOT NULL,
+  logged_at DATETIME NOT NULL,
+  activity VARCHAR(120) NOT NULL,
+  module VARCHAR(60) NOT NULL,
+  category VARCHAR(40) NOT NULL DEFAULT 'Other',
+  detail TEXT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NULL,
+  kind VARCHAR(40) NOT NULL,
+  title VARCHAR(160) NOT NULL,
+  message TEXT NULL,
+  link VARCHAR(255) NOT NULL DEFAULT '',
+  created_at DATETIME NOT NULL,
+  read_at DATETIME NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS app_settings (
+  setting_key VARCHAR(100) NOT NULL PRIMARY KEY,
+  setting_value LONGTEXT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS password_resets (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NOT NULL,
+  code_hash VARCHAR(255) NOT NULL,
+  expires_at DATETIME NOT NULL,
+  attempts INT NOT NULL DEFAULT 0,
+  used TINYINT NOT NULL DEFAULT 0,
+  created_at DATETIME NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS archive (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  entity_type VARCHAR(30) NOT NULL,
+  entity_id INT NULL,
+  title VARCHAR(255) NOT NULL DEFAULT '',
+  subtitle VARCHAR(255) NOT NULL DEFAULT '',
+  payload LONGTEXT NOT NULL,
+  deleted_by_id INT NULL,
+  deleted_by VARCHAR(160) NOT NULL DEFAULT '',
+  deleted_at DATETIME NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE INDEX idx_inventory_sku ON inventory_items (sku);
+
+CREATE INDEX idx_quotations_client ON quotations (client_id);
+
+CREATE INDEX idx_qitems_quotation ON quotation_items (quotation_id);
+
+CREATE INDEX idx_logs_at ON activity_logs (logged_at);
+
+CREATE INDEX idx_archive_type ON archive (entity_type);
+
+CREATE INDEX idx_notifications_user ON notifications (user_id, read_at);

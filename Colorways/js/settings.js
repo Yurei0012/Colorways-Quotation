@@ -1,18 +1,14 @@
 /* Settings page — personal details, password, backups, PDF footer, dark mode. */
-(async () => {
+(() => {
   "use strict";
-
-  if (!(await window.ColorwaysBackend.ready)) return;
 
   const app = window.Colorways;
   if (!app) return; // app.js bailed out because nobody is signed in
-  const { $, $$, store, toast, fieldError, isAdmin } = app;
+  const { $, $$, api, reportError, toast, fieldError, isAdmin } = app;
   const auth = window.ColorwaysAuth;
   const theme = window.ColorwaysTheme;
 
-  // Everything on this page is open to every signed-in user except the PDF footer
-  // update, which is administrator-only: for an employee its markup is removed from the
-  // page (the elements marked data-admin-only) and its handlers are never attached.
+  // The PDF footer and session timeout controls are administrator-only; the server enforces these permissions too.
   if (!isAdmin) {
     $$("[data-admin-only]").forEach((el) => el.remove());
   }
@@ -23,31 +19,15 @@
   // workspace owner's real address.
   const OWNER_EMAIL = "imabnome@gmail.com";
 
-  // Where the Quotation and Inventory pages will keep their records. Nothing
-  // writes to these yet, so a backup is empty until those pages exist.
-  const DATA_KEYS = { quotations: "colorways.quotations", products: "colorways.products" };
-
-  const FOOTER_KEY = "colorways.pdfFooter";
-
   const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
   /* ---------- Helpers ---------- */
 
   const pad = (n) => String(n).padStart(2, "0");
-  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
   function today() {
     const d = new Date();
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-  }
-
-  function readList(key) {
-    try {
-      const value = JSON.parse(localStorage.getItem(key) || "[]");
-      return Array.isArray(value) ? value : [];
-    } catch (_) {
-      return [];
-    }
   }
 
   // The footer update is administrator-only. Besides removing it from an employee's page,
@@ -93,8 +73,6 @@
     if (!name) fieldError(nameInput, "Enter your name.");
     if (!EMAIL_RE.test(email)) {
       fieldError(emailInput, "Enter a valid email address.");
-    } else if (auth.emailInUse(email)) {
-      fieldError(emailInput, "That email is already used by another account.");
     }
     if (focusFirstInvalid(personalForm)) return;
 
@@ -109,15 +87,10 @@
     try {
       await auth.updateProfile({ name, email });
     } catch (error) {
-      toast(error.message || "Couldn't save profile.", 4500);
+      if (error.status === 409) fieldError(emailInput, error.message);
+      else reportError(error);
       return;
     }
-
-    store.addLog({
-      activity: "Updated Profile",
-      module: "Administration",
-      detail: emailChanged ? "Updated name and sign-in email." : "Updated name.",
-    });
 
     $$("[data-user-email]").forEach((el) => { el.textContent = email; });
     $$("[data-user-initial]").forEach((el) => { el.textContent = email.charAt(0).toUpperCase(); });
@@ -145,72 +118,56 @@
     if (focusFirstInvalid(passwordForm)) return;
 
     try {
-      await auth.setPassword(currentPassword.value, newPassword.value);
+      await auth.changePassword(currentPassword.value, newPassword.value);
     } catch (error) {
-      fieldError(currentPassword, error.message || "Couldn't change password.");
+      if (error.status === 400 && /current password/i.test(error.message)) {
+        fieldError(currentPassword, error.message);
+        currentPassword.focus();
+      } else {
+        reportError(error);
+      }
       return;
     }
 
     passwordForm.reset();
-    store.addLog({
-      activity: "Changed Password",
-      module: "Administration",
-      detail: "Changed password.",
-    });
     toast("Password changed. Use it the next time you sign in.", 4000);
   });
 
   /* ---------- Available to everyone ---------- */
 
-  /* ---------- Database backup (JSON download) ---------- */
+  /* ---------- Full database backup ---------- */
 
   let lastBackupName = "";
 
-  function downloadFile(filename, text, type) {
-    const blob = new Blob([text], { type });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = filename;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
+  const backupButton = $("#download-backup");
+  if (backupButton) backupButton.addEventListener("click", async () => {
+    if (!window.confirm(
+      "Create a full database backup? This may take a moment, but users can continue working. The SQL file contains all database records; store it securely."
+    )) return;
 
-  $("#download-backup").addEventListener("click", () => {
-    const quotations = readList(DATA_KEYS.quotations);
-    const products = readList(DATA_KEYS.products);
-    const payload = {
-      app: "Colorways Quotation System",
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      quotations,
-      products,
-    };
-
-    const filename = `colorways-backup-${today()}.json`;
-    downloadFile(filename, JSON.stringify(payload, null, 2), "application/json");
-    lastBackupName = filename;
-
-    store.addLog({
-      activity: "Downloaded Backup",
-      module: "Administration",
-      detail: `Downloaded a backup with ${plural(quotations.length, "quotation")} and ${plural(products.length, "product")}.`,
-    });
-
-    if (!quotations.length && !products.length) {
-      toast("Backup downloaded, but it's empty: no quotations or products are saved yet.", 5500);
-    } else {
-      toast(`Backup downloaded: ${plural(quotations.length, "quotation")}, ${plural(products.length, "product")}.`, 4000);
+    backupButton.disabled = true;
+    try {
+      const fallbackName = `colorways-backup-${today()}.sql`;
+      const canChooseLocation = typeof window.showSaveFilePicker === "function";
+      lastBackupName = await api.download("GET", "/backup", undefined, fallbackName, true);
+      const locationMessage = canChooseLocation
+        ? `Backup saved as ${lastBackupName}.`
+        : `Your browser downloaded ${lastBackupName} to its default Downloads folder.`;
+      toast(`${locationMessage} No restart is required; users can keep working.`, 5000);
+    } catch (error) {
+      if (error.name === "AbortError") return;
+      reportError(error);
+    } finally {
+      backupButton.disabled = false;
     }
   });
 
   /* ---------- Send backup to owner (Gmail draft) ---------- */
 
-  $("#open-draft").addEventListener("click", () => {
+  const draftButton = $("#open-draft");
+  if (draftButton) draftButton.addEventListener("click", () => {
     const me = auth.profile();
-    const file = lastBackupName || `colorways-backup-${today()}.json`;
+    const file = lastBackupName || `colorways-backup-${today()}.sql`;
     const subject = `Colorways backup - ${today()}`;
     const body = [
       "Hello,",
@@ -235,11 +192,7 @@
     link.click();
     link.remove();
 
-    store.addLog({
-      activity: "Opened Backup Email Draft",
-      module: "Administration",
-      detail: "Opened a Gmail draft addressed to the workspace owner.",
-    });
+    api.post("/logs", { activity: "Opened Backup Email Draft" }).catch(() => {});
     toast("Gmail draft opened. Attach your backup before sending.", 4000);
   });
 
@@ -254,19 +207,11 @@
     const footerPreview = $("#footer-preview");
     const ALIGNMENTS = ["left", "center", "right"];
 
-    function loadFooter() {
-      try {
-        const saved = JSON.parse(localStorage.getItem(FOOTER_KEY) || "null");
-        if (saved && typeof saved === "object") {
-          return {
-            text: String(saved.text ?? "").slice(0, 300),
-            align: ALIGNMENTS.includes(saved.align) ? saved.align : "center",
-            pageNumbers: saved.pageNumbers !== false,
-          };
-        }
-      } catch (_) { /* use the defaults */ }
-      return { text: "", align: "center", pageNumbers: true };
-    }
+    const normaliseFooter = (saved) => ({
+      text: String((saved && saved.text) ?? "").slice(0, 300),
+      align: ALIGNMENTS.includes(saved && saved.align) ? saved.align : "center",
+      pageNumbers: !saved || saved.pageNumbers !== false,
+    });
 
     function renderPreview() {
       const text = footerText.value.trim();
@@ -286,9 +231,15 @@
       }
     }
 
-    $("#open-footer").addEventListener("click", () => {
+    $("#open-footer").addEventListener("click", async () => {
       if (!requireAdmin()) return;
-      const saved = loadFooter();
+      let saved;
+      try {
+        saved = normaliseFooter((await api.get("/settings/footer")).footer);
+      } catch (error) {
+        reportError(error);
+        return;
+      }
       footerText.value = saved.text;
       footerAlign.value = saved.align;
       footerPages.checked = saved.pageNumbers;
@@ -302,33 +253,52 @@
       control.addEventListener("change", renderPreview);
     });
 
-    footerForm.addEventListener("submit", (event) => {
+    footerForm.addEventListener("submit", async (event) => {
       event.preventDefault();
       if (!requireAdmin()) return;
-      const footer = {
-        text: footerText.value.trim(),
-        align: footerAlign.value,
-        pageNumbers: footerPages.checked,
-      };
-
       try {
-        localStorage.setItem(FOOTER_KEY, JSON.stringify(footer));
-      } catch (_) {
-        toast("Couldn't save. Your browser may be blocking storage.", 4500);
+        await api.put("/settings/footer", { text: footerText.value.trim(), align: footerAlign.value, pageNumbers: footerPages.checked });
+      } catch (error) {
+        reportError(error);
         return;
       }
-
-      store.addLog({
-        activity: "Updated PDF Footer",
-        module: "Administration",
-        detail: "Updated the footer printed on quotation PDFs.",
-      });
       footerDialog.close();
       toast("Footer updated.");
     });
   } // end initFooterEditor
 
   if (isAdmin) initFooterEditor();
+
+  /* ---------- Session timeout (administrator only) ---------- */
+
+  function initTimeout() {
+    const form = $("#timeout-form");
+    const input = $("#timeout-minutes");
+    if (!form) return;
+    input.value = String(auth.sessionTimeout());
+    api.get("/settings/session").then((data) => { input.value = String(data.sessionTimeout); }).catch(() => {});
+
+    form.addEventListener("input", () => fieldError(input, ""));
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (!requireAdmin()) return;
+      fieldError(input, "");
+      const minutes = Number(input.value);
+      if (input.value.trim() === "" || !Number.isInteger(minutes) || minutes < 0 || minutes > 720) {
+        fieldError(input, "Enter whole minutes from 1 to 720, or 0 to turn it off.");
+        input.focus();
+        return;
+      }
+      try {
+        const saved = await api.put("/settings/session", { sessionTimeout: minutes });
+        auth.setSessionTimeout(saved.sessionTimeout);
+        toast(saved.sessionTimeout ? `Idle sign-out set to ${saved.sessionTimeout} minute${saved.sessionTimeout === 1 ? "" : "s"}.` : "Idle sign-out turned off.");
+      } catch (error) {
+        reportError(error);
+      }
+    });
+  }
+  if (isAdmin) initTimeout();
 
   /* ---------- Dark mode ---------- */
 

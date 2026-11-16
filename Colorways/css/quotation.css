@@ -124,6 +124,47 @@
 .preset-editor-row button { border: 0; color: #b23944; background: none; cursor: pointer; }
 .preset-editor__actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 
+/* Keep the quotation workspace comfortable to read without changing printed documents. */
+.quote-heading__copy { font-size: 14px; }
+.quote-eyebrow { font-size: 10px; }
+.quote-search input,
+.quote-filter select,
+.client-select-row select { font-size: 13px; }
+.quote-filter,
+.quote-result-count { font-size: 12px; }
+.panel-heading p,
+.catalog-footer p { font-size: 11px; }
+.catalog-selection { font-size: 11px; }
+.product-card__name,
+.product-price { font-size: 13px; }
+.product-card__brand,
+.product-chip,
+.product-stock,
+.product-price small { font-size: 10px; }
+.catalog-empty { font-size: 13px; }
+.catalog-empty strong { font-size: 15px; }
+.client-select-label { font-size: 12px; }
+.client-mini { font-size: 11px; }
+.client-mini strong { font-size: 12px; }
+.wholesale-toggle strong { font-size: 11px; }
+.wholesale-toggle small,
+.text-action { font-size: 10px; }
+.quote-items-heading h3 { font-size: 14px; }
+.quote-items-heading span { font-size: 10px; }
+.quote-table { font-size: 11px; }
+.quote-table th { font-size: 10px; }
+.cart-item-name { font-size: 12px; }
+.cart-item-sub { font-size: 10px; }
+.cart-qty { width: 54px; height: 32px; font-size: 12px; }
+.cart-empty strong { font-size: 12px; }
+.cart-empty span:last-child,
+.quote-total-block > p { font-size: 10px; }
+.quote-subtotal,
+.quote-total { font-size: 12px; }
+.quote-total strong { font-size: 19px; }
+.quote-panel__actions .button,
+.quote-save-note { font-size: 10px; }
+
 .quote-dialog--preview { width: min(980px, calc(100% - 24px)); max-width: 980px; max-height: 94vh; padding: 0; background: #f0f1f3; }
 .preview-toolbar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 18px; background: #fff; border-bottom: 1px solid #e4e6e9; }
 .preview-toolbar h2 { font-size: 15px; }
@@ -131,7 +172,7 @@
 .preview-toolbar .button { height: 34px; font-size: 10px; }
 .quotation-document { width: min(794px, calc(100% - 32px)); min-height: 1050px; margin: 20px auto; padding: 48px 54px; background: #fff; box-shadow: 0 4px 18px #252a3118; color: #252525; font-family: "Courier New", monospace; font-size: 10px; line-height: 1.4; }
 .quotation-document__brand { text-align: center; font-family: Arial, sans-serif; }
-.quotation-document__brand img { display: block; width: 64px; height: 36px; margin: 0 auto 4px; object-fit: contain; }
+.quotation-document__brand img { display: block; width: 140px; max-width: 100%; margin: 0 auto 4px; aspect-ratio: 900 / 462; object-fit: cover; object-position: 50% 44.3%; }
 .quotation-document__brand strong { display: block; font-size: 12px; font-weight: 700; }
 .quotation-document__brand address { margin-top: 2px; font-size: 10px; font-style: normal; }
 .quotation-document__recipient { margin-top: 32px; }
@@ -159,7 +200,7 @@
 
 .saved-document-preview { color: #252525; font-family: "Courier New", monospace; font-size: 6.5px; line-height: 1.35; }
 .saved-document-brand { display: grid; justify-items: center; text-align: center; font-family: Arial, sans-serif; }
-.saved-document-brand img { width: 32px; height: 20px; margin-bottom: 2px; object-fit: contain; }
+.saved-document-brand img { width: 68px; max-width: 100%; margin-bottom: 2px; aspect-ratio: 900 / 462; object-fit: cover; object-position: 50% 44.3%; }
 .saved-document-brand strong { font-size: 8px; }
 .saved-document-brand span { font-size: 6.5px; }
 .saved-document-to { display: grid; gap: 2px; margin-top: 14px; }
@@ -185,7 +226,7 @@
 .saved-document-generated { margin-top: 25px; text-align: center; }
 .pdf-document-page { color: #252525; font-family: "Courier New", monospace; font-size: 10px; line-height: 1.35; }
 .pdf-letterhead { display: grid; justify-items: center; text-align: center; font-family: Arial, sans-serif; }
-.pdf-letterhead img { width: 66px; height: 38px; margin-bottom: 3px; object-fit: contain; }
+.pdf-letterhead img { width: 120px; max-width: 100%; margin-bottom: 3px; aspect-ratio: 900 / 462; object-fit: cover; object-position: 50% 44.3%; }
 .pdf-letterhead strong { font-size: 12px; }
 .pdf-letterhead span { font-size: 10px; }
 .pdf-recipient { display: grid; gap: 3px; margin-top: 30px; }
@@ -264,3 +305,94 @@
   body.print-quotation #preview-dialog::backdrop, body.print-quotation .preview-toolbar { display: none !important; }
   body.print-quotation .quotation-document { width: auto; min-height: 0; margin: 0; padding: 0; box-shadow: none; font-size: 10pt; }
 }
+
+/* ---------- Enlarged quotation table ---------- */
+
+.quote-items-actions { display: flex; align-items: center; gap: 14px; }
+body.quote-enlarged::before { content: ""; position: fixed; inset: 0; z-index: 45; background: rgba(13, 15, 18, 0.55); }
+.quote-panel.is-enlarged { position: fixed; z-index: 50; inset: 3vh 4vw; width: auto; max-width: none; padding: 24px 28px; overflow: auto; box-shadow: 0 24px 80px rgba(0, 0, 0, 0.4); }
+.quote-panel.is-enlarged .quote-table-wrap { max-height: none; }
+.quote-panel.is-enlarged .quote-table { font-size: 12px; }
+.quote-panel.is-enlarged .quote-table th { padding: 12px 10px; font-size: 10.5px; }
+.quote-panel.is-enlarged .quote-table td { padding: 12px 10px; }
+.quote-panel.is-enlarged .cart-item-name { max-width: none; font-size: 12.5px; white-space: normal; }
+.quote-panel.is-enlarged .cart-item-sub { font-size: 10px; }
+.quote-panel.is-enlarged .cart-qty { width: 76px; height: 34px; font-size: 12px; }
+.quote-panel.is-enlarged .quote-total strong { font-size: 22px; }
+.client-form-grid .quote-field input[readonly] { color: #8a9099; background: #f6f7f8; cursor: default; }
+
+/* ---------- Night mode for the Quotation module (the paper itself stays white) ---------- */
+
+:root[data-theme="dark"] .quote-eyebrow { color: #e58a93; }
+:root[data-theme="dark"] .quote-heading__copy,
+:root[data-theme="dark"] .panel-heading p,
+:root[data-theme="dark"] .catalog-footer p,
+:root[data-theme="dark"] .quote-result-count { color: #8a929e; }
+:root[data-theme="dark"] .quote-toolbar,
+:root[data-theme="dark"] .catalog-panel,
+:root[data-theme="dark"] .quote-panel { background: #171a20; border-color: #272c34; box-shadow: none; }
+:root[data-theme="dark"] .quote-search input,
+:root[data-theme="dark"] .quote-filter select,
+:root[data-theme="dark"] .client-select-row select { color: var(--ink); background: #12151a; border-color: #353b45; }
+:root[data-theme="dark"] .quote-search input::placeholder { color: #6f7883; }
+:root[data-theme="dark"] .quote-search [data-icon] { color: #8a929e; }
+:root[data-theme="dark"] .quote-filter,
+:root[data-theme="dark"] .client-select-label { color: #aab1bb; }
+:root[data-theme="dark"] .product-grid,
+:root[data-theme="dark"] .product-card { border-color: #272c34; }
+:root[data-theme="dark"] .product-card:hover { background: #1c2027; }
+:root[data-theme="dark"] .product-card.is-selected { background: #2a2024; box-shadow: inset 0 0 0 1.5px #d75a64; }
+:root[data-theme="dark"] .product-card__image { background: #262b33; border-color: #323843; }
+:root[data-theme="dark"] .product-card__name,
+:root[data-theme="dark"] .product-price,
+:root[data-theme="dark"] .quote-items-heading h3,
+:root[data-theme="dark"] .cart-item-name { color: var(--ink); }
+:root[data-theme="dark"] .product-card__brand,
+:root[data-theme="dark"] .product-price small,
+:root[data-theme="dark"] .cart-item-sub,
+:root[data-theme="dark"] .quote-items-heading span,
+:root[data-theme="dark"] .client-mini,
+:root[data-theme="dark"] .quote-total-block > p { color: #8a929e; }
+:root[data-theme="dark"] .product-chip { color: #aab1bb; background: #232832; }
+:root[data-theme="dark"] .product-stock { color: #86b58a; }
+:root[data-theme="dark"] .product-stock.is-low { color: #f2bd52; }
+:root[data-theme="dark"] .catalog-selection { color: #ffb4bb; background: rgba(208, 58, 70, 0.18); }
+:root[data-theme="dark"] .catalog-empty { color: #8a929e; }
+:root[data-theme="dark"] .catalog-empty strong,
+:root[data-theme="dark"] .client-mini strong,
+:root[data-theme="dark"] .cart-empty strong { color: #d6dae0; }
+:root[data-theme="dark"] .icon-button { color: #aab1bb; background: #171a20; border-color: #323843; }
+:root[data-theme="dark"] .icon-button:hover:not(:disabled) { color: #ff7a86; background: #232832; }
+:root[data-theme="dark"] .quote-options { background: #12151a; border-color: #272c34; }
+:root[data-theme="dark"] .toggle-track { background: #4b525d; }
+:root[data-theme="dark"] .wholesale-toggle strong { color: #d6dae0; }
+:root[data-theme="dark"] .wholesale-toggle small { color: #8a929e; }
+:root[data-theme="dark"] .text-action { color: #ff7a86; }
+:root[data-theme="dark"] .text-action:hover { color: #ffb4bb; }
+:root[data-theme="dark"] .quote-table-wrap,
+:root[data-theme="dark"] .quote-total-block { border-color: #272c34; }
+:root[data-theme="dark"] .quote-table th { color: #9aa2ad; background: #1b1f26; border-color: #272c34; }
+:root[data-theme="dark"] .quote-table td { color: #d6dae0; border-color: #272c34; }
+:root[data-theme="dark"] .cart-qty { color: var(--ink); background: #12151a; border-color: #353b45; }
+:root[data-theme="dark"] .empty-cart-icon { color: #8a929e; background: #232832; }
+:root[data-theme="dark"] .quote-subtotal { color: #aab1bb; }
+:root[data-theme="dark"] .quote-subtotal strong { color: #e8eaee; }
+:root[data-theme="dark"] .quote-total { background: #0c0e12; border: 1px solid #353b45; }
+:root[data-theme="dark"] .quote-panel.is-enlarged { box-shadow: 0 24px 80px rgba(0, 0, 0, 0.7); }
+
+:root[data-theme="dark"] .quote-dialog { color: var(--ink); background: #1b1f26; border-color: #353b45; }
+:root[data-theme="dark"] .quote-dialog__head > div > p:last-child { color: #8a929e; }
+:root[data-theme="dark"] .quote-field { color: #aab1bb; }
+:root[data-theme="dark"] .quote-field input { color: var(--ink); background: #12151a; border-color: #353b45; }
+:root[data-theme="dark"] .client-form-grid .quote-field input[readonly] { color: #8a929e; background: #1b1f26; }
+:root[data-theme="dark"] .quote-dialog__actions { border-color: #272c34; }
+:root[data-theme="dark"] .preset-create-form,
+:root[data-theme="dark"] .preset-editor { background: #12151a; border-color: #272c34; }
+:root[data-theme="dark"] .preset-row { border-color: #272c34; }
+:root[data-theme="dark"] .preset-row small,
+:root[data-theme="dark"] .preset-empty { color: #8a929e; }
+:root[data-theme="dark"] .preset-empty { background: #12151a; border-color: #353b45; }
+:root[data-theme="dark"] .preset-editor-row { border-color: #272c34; }
+:root[data-theme="dark"] .preset-editor-row input { color: var(--ink); background: #171a20; border-color: #353b45; }
+:root[data-theme="dark"] .quote-dialog--preview { background: #0f1115; }
+:root[data-theme="dark"] .preview-toolbar { background: #171a20; border-color: #272c34; }
