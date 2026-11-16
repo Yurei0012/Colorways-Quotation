@@ -1,6 +1,6 @@
 <?php
 require __DIR__ . '/includes/layout.php';
-page_start(['title' => 'Inventory', 'page' => 'inventory', 'access' => 'inventory', 'crumb' => 'Inventory', 'css' => 'inventory.css', 'js' => 'inventory.js,sales.js']);
+page_start(['title' => 'Inventory', 'page' => 'inventory', 'access' => 'inventory', 'crumb' => 'Inventory', 'css' => 'inventory.css', 'js' => 'inventory.js']);
 ?>
     <main class="content inv" aria-label="Inventory">
       <div class="inv-head">
@@ -11,7 +11,6 @@ page_start(['title' => 'Inventory', 'page' => 'inventory', 'access' => 'inventor
           </div>
           <p>Manage stock, suppliers and pricing for your workspace.</p>
         </div>
-        <a class="button button--ghost" href="#sales-report"><i data-icon="list" data-size="14"></i> Sales Report</a>
         <button class="button inv-head__add" type="button" id="add-item"><i data-icon="plus" data-size="14"></i> Add Item</button>
       </div>
 
@@ -118,51 +117,6 @@ page_start(['title' => 'Inventory', 'page' => 'inventory', 'access' => 'inventor
           </div>
         </footer>
       </section>
-
-      <section class="inv-sales" id="sales-report" aria-labelledby="sales-title">
-        <header class="inv-sales__head">
-          <div>
-            <h2 id="sales-title">Sales Report</h2>
-            <p>Sales come from quotations that were ordered: status <strong>Approved</strong> or <strong>Sent</strong>, whether delivered yet or not. Pending, Rejected and Cancelled quotations are not counted.</p>
-          </div>
-          <form class="inv-sales__filters" id="sales-filter" novalidate>
-            <label>From <input class="input" type="date" id="sales-from"></label>
-            <label>To <input class="input" type="date" id="sales-to"></label>
-            <button class="button button--sm" type="submit">Apply</button>
-            <button class="button button--ghost button--sm" type="button" id="sales-month">This month</button>
-            <button class="button button--ghost button--sm" type="button" id="sales-all">All time</button>
-            <button class="button button--ghost button--sm" type="button" id="sales-export-pdf">Export PDF</button>
-          </form>
-        </header>
-
-        <div class="inv-stats" aria-label="Sales summary">
-          <article class="stat"><header class="stat__head"><span class="stat__icon stat__icon--blue" data-glyph="peso"></span><span class="stat__label">Total sales</span><span class="stat__dot stat__dot--blue" aria-hidden="true"></span></header><p class="stat__value" id="sales-revenue">₱0.00</p><p class="stat__note" id="sales-range-note"></p></article>
-          <article class="stat"><header class="stat__head"><span class="stat__icon stat__icon--blue" data-glyph="stack"></span><span class="stat__label">Ordered quotations</span><span class="stat__dot stat__dot--red" aria-hidden="true"></span></header><p class="stat__value" id="sales-orders">0</p><p class="stat__note" id="sales-units-note"></p></article>
-          <article class="stat"><header class="stat__head"><span class="stat__icon stat__icon--blue" data-glyph="box"></span><span class="stat__label">Delivered</span><span class="stat__dot stat__dot--blue" aria-hidden="true"></span></header><p class="stat__value" id="sales-delivered">₱0.00</p><p class="stat__note" id="sales-delivered-note"></p></article>
-          <article class="stat"><header class="stat__head"><span class="stat__icon stat__icon--red" data-glyph="alert"></span><span class="stat__label">Awaiting delivery</span><span class="stat__dot stat__dot--yellow" aria-hidden="true"></span></header><p class="stat__value" id="sales-awaiting">₱0.00</p><p class="stat__note" id="sales-awaiting-note"></p></article>
-        </div>
-
-        <div class="inv-sales__tables">
-          <section class="inv-table" aria-label="Sales by item">
-            <div class="inv-table__bar"><p id="sales-items-count">Sales by item</p><p>Best sellers first</p></div>
-            <div class="table-wrap inv-table__scroll">
-              <table class="data">
-                <thead><tr><th scope="col">Item</th><th scope="col">SKU</th><th scope="col">Units sold</th><th scope="col" class="num">Sales</th></tr></thead>
-                <tbody id="sales-items"><tr><td colspan="4" class="sales-empty">Loading…</td></tr></tbody>
-              </table>
-            </div>
-          </section>
-          <section class="inv-table" aria-label="Ordered quotations">
-            <div class="inv-table__bar"><p id="sales-orders-count">Ordered quotations</p><p>Newest first</p></div>
-            <div class="table-wrap inv-table__scroll">
-              <table class="data">
-                <thead><tr><th scope="col">Quotation</th><th scope="col">Client</th><th scope="col">Date</th><th scope="col">Status</th><th scope="col" class="num">Total</th></tr></thead>
-                <tbody id="sales-order-rows"><tr><td colspan="5" class="sales-empty">Loading…</td></tr></tbody>
-              </table>
-            </div>
-          </section>
-        </div>
-      </section>
     </main>
 <?php page_shell_end(); ?>
 
@@ -262,10 +216,10 @@ page_start(['title' => 'Inventory', 'page' => 'inventory', 'access' => 'inventor
 
         <section class="item-section" aria-labelledby="sec-pricing">
           <h3 id="sec-pricing">Pricing Information</h3>
-          <p class="item-section__hint">Selling prices are calculated automatically from the supplier price and the markup percentages.</p>
+          <p class="item-section__hint">Selling prices are calculated from markup percentages, and can also be entered manually.</p>
           <div class="item-info" role="note">
             <span data-glyph="info"></span>
-            <p>Selling Price = Supplier Price × (1 + Markup %). Enter the supplier price and the markups; the selling prices update by themselves.</p>
+            <p>Selling Price = Supplier Price × (1 + Markup %). Changing a markup recalculates its price; entering a price manually overrides that calculation.</p>
           </div>
           <div class="price-cards">
             <div class="price-card">
@@ -280,7 +234,7 @@ page_start(['title' => 'Inventory', 'page' => 'inventory', 'access' => 'inventor
               </div>
               <div class="price-card__result">
                 <label for="f-retail-price">Retail price</label>
-                <input class="price-card__value" id="f-retail-price" type="text" readonly tabindex="-1" inputmode="decimal" placeholder="0.00">
+                <input class="price-card__value" id="f-retail-price" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00">
                 <p class="field__error" hidden></p>
               </div>
             </div>
@@ -296,7 +250,7 @@ page_start(['title' => 'Inventory', 'page' => 'inventory', 'access' => 'inventor
               </div>
               <div class="price-card__result">
                 <label for="f-wholesale-price">Wholesale price</label>
-                <input class="price-card__value" id="f-wholesale-price" type="text" readonly tabindex="-1" inputmode="decimal" placeholder="0.00">
+                <input class="price-card__value" id="f-wholesale-price" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00">
                 <p class="field__error" hidden></p>
               </div>
             </div>
@@ -312,7 +266,7 @@ page_start(['title' => 'Inventory', 'page' => 'inventory', 'access' => 'inventor
               </div>
               <div class="price-card__result">
                 <label for="f-special-price">Special price</label>
-                <input class="price-card__value" id="f-special-price" type="text" readonly tabindex="-1" inputmode="decimal" placeholder="0.00">
+                <input class="price-card__value" id="f-special-price" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0.00">
                 <p class="field__error" hidden></p>
               </div>
             </div>

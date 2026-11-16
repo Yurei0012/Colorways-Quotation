@@ -19,12 +19,7 @@ from db import get_db, iso, now_str
 ACCESS_KEYS = ["quotation", "inventory", "saved", "clients", "settings"]
 EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 RESTRICTED_MESSAGE = "Your account is restricted to all access. Please contact an administrator."
-# A quotation has two separate statuses:
-#   status          Pending / Approved / Rejected / Sent, set by the system (approval decision and e-mailing).
-#   delivery_status "" / Delivered / Cancelled, set only by the administrator in Edit Status.
-STATUSES = ["Pending", "Approved", "Rejected", "Sent"]
-DELIVERY_STATUSES = ("Delivered", "Cancelled")
-SALE_STATUSES = ("Approved", "Sent")   # an ordered quotation counts as a sale unless its delivery status is Cancelled
+STATUSES = ["Pending", "Not Ordered", "Ordered", "Sent", "Cancelled"]
 
 # Activity -> the group it appears under in the Log page's filter.
 CATEGORIES = {
@@ -169,13 +164,6 @@ def notify(kind, title, message="", link="", user_id=None):
     get_db().run(
         "INSERT INTO notifications (user_id, kind, title, message, link, created_at) VALUES (%s, %s, %s, %s, %s, %s)",
         (user_id, kind, title[:160], message, link[:255], now_str()))
-
-
-def notify_stock_staff(kind, title, message="", link=""):
-    """Bell notification for every administrator plus each employee who may open Inventory."""
-    notify(kind, title, message, link)
-    for row in get_db().all("SELECT id FROM users WHERE role <> %s AND access_inventory = 1", ("admin",)):
-        notify(kind, title, message, link, user_id=row["id"])
 
 
 def session_timeout_minutes():

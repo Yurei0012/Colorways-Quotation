@@ -5,7 +5,6 @@ from decimal import Decimal
 from flask import Blueprint, Response, current_app, jsonify
 
 from db import get_db, iso, now_str
-from routes import sales as sales_report
 from security import CATEGORY_LIST, actor_name, body, current_user, fail, log, notify, require, s, session_timeout_minutes
 
 bp = Blueprint("misc", __name__, url_prefix="/api")
@@ -45,10 +44,9 @@ def dashboard():
         "FROM activity_logs l LEFT JOIN users u ON u.id = l.user_id "
         "ORDER BY l.logged_at DESC, l.id DESC LIMIT 3000")
     quotations = db.all(
-        "SELECT id, quotation_no, company, client, total, status, delivery_status, saved_at FROM quotations "
+        "SELECT id, quotation_no, company, client, total, status, saved_at FROM quotations "
         "ORDER BY saved_at DESC, id DESC LIMIT 10")
     return jsonify(
-        sales=sales_report.overview(db),
         inventory={
             "items": int(inventory["items"]), "inStock": int(inventory["in_stock"]),
             "lowStock": int(inventory["low_stock"]), "outOfStock": int(inventory["out_of_stock"]),
@@ -61,7 +59,7 @@ def dashboard():
         } for row in logs],
         quotations=[{
             "id": str(row["id"]), "quotationNo": row["quotation_no"], "company": row["company"],
-            "client": row["client"], "total": float(row["total"] or 0), "status": row["status"], "deliveryStatus": row["delivery_status"] or "",
+            "client": row["client"], "total": float(row["total"] or 0), "status": row["status"],
             "savedAt": iso(row["saved_at"]),
         } for row in quotations],
     )
@@ -247,11 +245,6 @@ def _mine():
 @bp.get("/notifications")
 @require()
 def notifications():
-    try:   # catches items that were already low (imported, restored from the Archive…) so no alert is ever missed
-        from routes.inventory import check_low_stock
-        check_low_stock(get_db())
-    except Exception:
-        current_app.logger.exception("Low-stock check failed")
     where, params = _mine()
     rows = get_db().all(f"SELECT * FROM notifications WHERE {where} ORDER BY id DESC LIMIT 40", params)
     unread = get_db().one(f"SELECT COUNT(*) AS n FROM notifications WHERE {where} AND read_at IS NULL", params)["n"]

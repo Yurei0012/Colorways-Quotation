@@ -660,11 +660,9 @@
     const supplierPrice = parseNumber(fields.supplierPrice);
     [[fields.retailMarkup, fields.retailPrice], [fields.wholesaleMarkup, fields.wholesalePrice], [fields.specialMarkup, fields.specialPrice]].forEach(([markupField, priceField]) => {
       const markup = parseNumber(markupField);
-      // These are <input type="number"> fields, so they only accept a plain number such as "55.00".
-      // Text like "₱55.00" or "—" is silently thrown away by the browser, which left the box showing its 0.00 placeholder.
       priceField.value = Number.isFinite(supplierPrice) && supplierPrice >= 0 && Number.isFinite(markup) && markup >= 0
-        ? roundedPrice(supplierPrice * (1 + markup / 100)).toFixed(2)
-        : "";
+        ? peso(roundedPrice(supplierPrice * (1 + markup / 100)))
+        : "—";
     });
   }
 

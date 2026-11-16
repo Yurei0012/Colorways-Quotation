@@ -418,58 +418,7 @@
     const badge = $(".bell__count", host);
     const panel = $(".bell__panel", host);
     const list = $(".bell__list", host);
-    // Banners ("text message" pop-ups): remember the newest notification already announced in this browser
-    // tab, so moving between pages never replays old ones and a brand-new session doesn't replay history.
-    const SHOWN_KEY = "colorways.notif.lastShown";
-    let lastShown = 0;
-    let primed = false;
-    try {
-      const stored = sessionStorage.getItem(SHOWN_KEY);
-      primed = stored !== null;
-      lastShown = Number(stored) || 0;
-    } catch (_) { /* storage blocked: banners still work for this page */ }
-    const remember = (id) => {
-      lastShown = id;
-      try { sessionStorage.setItem(SHOWN_KEY, String(id)); } catch (_) { /* ignore */ }
-    };
-
-    const BANNER_ICONS = { lowstock: "box", inventory: "box", approval: "check", sent: "send", revision: "pencil", quotation: "list", settings: "shield" };
-    let bannerHost = null;
-
-    function showBanner(n) {
-      if (!bannerHost) {
-        bannerHost = document.createElement("div");
-        bannerHost.className = "msg-host";
-        bannerHost.setAttribute("aria-live", "assertive");
-        document.body.append(bannerHost);
-      }
-      while (bannerHost.children.length >= 3) bannerHost.firstElementChild.remove();
-      const el = document.createElement("a");
-      el.className = `msg msg--${/^[a-z]+$/.test(n.kind) ? n.kind : "info"}`;
-      el.href = n.link || "#";
-      el.setAttribute("role", "alert");
-      el.innerHTML = `
-        <span class="msg__icon" aria-hidden="true">${icon(BANNER_ICONS[n.kind] || "bell", 18)}</span>
-        <span class="msg__body">
-          <span class="msg__top"><span class="msg__app">Colorways</span><time>now</time></span>
-          <strong class="msg__title">${escapeHtml(n.title)}</strong>
-          ${n.message ? `<span class="msg__text">${escapeHtml(n.message)}</span>` : ""}
-        </span>
-        <button class="msg__close" type="button" aria-label="Dismiss">${icon("x", 14)}</button>`;
-      let timer = 0;
-      const close = () => {
-        clearTimeout(timer);
-        el.classList.add("is-leaving");
-        setTimeout(() => el.remove(), 220);
-      };
-      const arm = () => { clearTimeout(timer); timer = setTimeout(close, n.kind === "lowstock" ? 12000 : 7000); };
-      el.addEventListener("mouseenter", () => clearTimeout(timer));
-      el.addEventListener("mouseleave", arm);
-      $(".msg__close", el).addEventListener("click", (event) => { event.preventDefault(); event.stopPropagation(); close(); });
-      el.addEventListener("click", () => { api.post("/notifications/read", {}, { keepalive: true }).catch(() => {}); });
-      bannerHost.append(el);
-      arm();
-    }
+    let seenUnread = null;
 
     function ago(iso) {
       const seconds = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
@@ -486,18 +435,11 @@
       list.innerHTML = data.notifications.length
         ? data.notifications.map((n) => `<li><a class="bell__item${n.read ? "" : " is-unread"}" href="${escapeHtml(n.link || "#")}"><strong>${escapeHtml(n.title)}</strong>${n.message ? `<span>${escapeHtml(n.message)}</span>` : ""}<time>${escapeHtml(ago(n.createdAt))}</time></a></li>`).join("")
         : `<li class="bell__empty">You're all caught up.</li>`;
-      const newest = data.notifications.reduce((top, n) => Math.max(top, Number(n.id) || 0), 0);
-      if (!primed) {
-        primed = true;
-        remember(newest);
-      } else {
-        data.notifications
-          .filter((n) => !n.read && Number(n.id) > lastShown)
-          .sort((a, b) => Number(a.id) - Number(b.id))
-          .slice(-3)
-          .forEach(showBanner);
-        if (newest > lastShown) remember(newest);
+      if (seenUnread !== null && data.unread > seenUnread) {
+        const newest = data.notifications.find((n) => !n.read);
+        if (newest) toast(newest.title);
       }
+      seenUnread = data.unread;
     }
 
     async function load() {
@@ -523,7 +465,7 @@
     document.addEventListener("keydown", (event) => { if (event.key === "Escape") setOpen(false); });
 
     load();
-    setInterval(load, 10000);
+    setInterval(load, 20000);
     document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
   })();
 

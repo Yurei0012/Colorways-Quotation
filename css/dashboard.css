@@ -107,15 +107,3 @@
   .dashboard-log__line { display: block; }
   .dashboard-log time { display: block; margin-top: 3px; }
 }
-
-.dashboard-status--approved { color: #1654c0; background: #dceaff; }
-.dashboard-status--sent { color: #18723b; background: #dcf4e4; }
-.dashboard-status--delivered { color: #fff; background: #2f9e50; }
-.dashboard-status--cancelled { color: #5b616b; background: #e7e9ec; }
-
-
-.dashboard__stack { display: grid; align-content: start; gap: 16px; min-width: 0; }
-.dashboard-sales .dashboard-table { min-width: 0; }
-.dashboard-sales .dashboard-quote-company { max-width: 100%; }
-.dashboard-statuses { display: inline-flex; flex-wrap: wrap; gap: 4px; }
-.dashboard-status--rejected { color: #b42318; background: #fde7e7; }

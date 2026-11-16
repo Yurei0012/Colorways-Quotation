@@ -597,10 +597,6 @@ textarea, select { font: inherit; color: inherit; }
 .saved-status--ordered { color: #1654c0; background: #dceaff; }
 .saved-status--sent { color: #18723b; background: #dcf4e4; }
 .saved-status--pending { color: #8a5a00; background: #fff0c2; }
-.saved-status--approved { color: #1654c0; background: #dceaff; }
-.saved-status--delivered { color: #fff; background: #2f9e50; }
-.saved-status--rejected { color: #b42318; background: #fde7e7; }
-.saved-statuses { display: inline-flex; flex-wrap: wrap; gap: 5px; }
 .saved-edit-status { display: inline-flex; align-items: center; gap: 3px; padding: 4px 3px; color: #4389f5; font-size: 9px; white-space: nowrap; background: none; border: 0; cursor: pointer; }
 .saved-edit-status:hover { color: #175dc4; text-decoration: underline; }
 .saved-edit-status:focus-visible { outline: 2px solid var(--blue); border-radius: 3px; }
@@ -1033,39 +1029,9 @@ body.app .sidebar:has(:focus-visible) { box-shadow: none; }
 :root[data-theme="dark"] .saved-status--ordered { color: #8ccdf2; background: #10293a; }
 :root[data-theme="dark"] .saved-status--sent { color: #93e2b0; background: rgba(47, 158, 80, 0.2); }
 :root[data-theme="dark"] .saved-status--pending { color: #f2bd52; background: rgba(217, 154, 0, 0.18); }
-:root[data-theme="dark"] .saved-status--approved { color: #8ccdf2; background: #10293a; }
-:root[data-theme="dark"] .saved-status--delivered { color: #fff; background: #2a7f44; }
-:root[data-theme="dark"] .saved-status--rejected { color: #ff9b9b; background: #3a1a1a; }
 
 /* Inline workspace checklist (Register panel) */
 .access-menu--inline { display: block; }
 .access-inline { padding: 4px; border: 1px solid var(--border); border-radius: 8px; }
 .access-menu--inline .access-menu__hint { margin-top: 8px; }
 :root[data-theme="dark"] .access-inline { background: #12151a; }
-
-/* ---------- Message-style notification banners (like a text message pop-up) ---------- */
-.msg-host { position: fixed; top: 14px; right: 14px; z-index: 80; display: grid; gap: 10px; width: min(380px, calc(100vw - 28px)); pointer-events: none; }
-.msg {
-  position: relative; display: flex; align-items: flex-start; gap: 12px; padding: 12px 36px 12px 12px; pointer-events: auto;
-  color: var(--ink); text-decoration: none; background: rgba(255, 255, 255, 0.97);
-  border: 1px solid var(--row-line); border-radius: 16px; box-shadow: 0 14px 34px rgba(17, 19, 24, 0.22);
-  animation: msg-in 0.28s cubic-bezier(0.2, 0.9, 0.3, 1.1);
-}
-.msg.is-leaving { opacity: 0; transform: translateY(-8px) scale(0.98); transition: opacity 0.2s, transform 0.2s; }
-.msg:hover { box-shadow: 0 16px 38px rgba(17, 19, 24, 0.3); }
-.msg__icon { flex: none; display: grid; place-items: center; width: 38px; height: 38px; color: #fff; background: var(--blue); border-radius: 10px; }
-.msg--lowstock .msg__icon, .msg--inventory .msg__icon { background: #e69b00; }
-.msg--approval .msg__icon { background: #2f9e50; }
-.msg--revision .msg__icon { background: var(--red); }
-.msg__body { display: grid; gap: 2px; min-width: 0; }
-.msg__top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 10.5px; color: var(--muted); }
-.msg__app { font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; }
-.msg__title { font-size: 13px; font-weight: 600; line-height: 1.3; }
-.msg__text { font-size: 12px; line-height: 1.4; color: #4b5563; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.msg__close { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 22px; height: 22px; color: var(--muted); background: none; border: 0; border-radius: 50%; cursor: pointer; }
-.msg__close:hover { color: var(--ink); background: rgba(0, 0, 0, 0.07); }
-@keyframes msg-in { from { opacity: 0; transform: translateY(-14px) scale(0.97); } to { opacity: 1; transform: none; } }
-:root[data-theme="dark"] .msg { color: #e8eaee; background: rgba(32, 37, 45, 0.97); border-color: #353b45; box-shadow: 0 14px 34px rgba(0, 0, 0, 0.6); }
-:root[data-theme="dark"] .msg__text { color: #aab1bb; }
-:root[data-theme="dark"] .msg__close:hover { color: #fff; background: rgba(255, 255, 255, 0.1); }
-@media (prefers-reduced-motion: reduce) { .msg { animation: none; } .msg.is-leaving { transition: none; } }

@@ -24,8 +24,8 @@ def create_app(overrides=None):
     database.init_db(app)
     app.teardown_appcontext(database.close_db)
 
-    from routes import archive, auth, clients, employees, inventory, misc, quotations, sales
-    for module in (auth, employees, clients, inventory, quotations, archive, misc, sales):
+    from routes import archive, auth, clients, employees, inventory, misc, quotations
+    for module in (auth, employees, clients, inventory, quotations, archive, misc):
         app.register_blueprint(module.bp)
 
     # ---- CORS: the pages (Apache, http://localhost/Colorways) call this API on another port.

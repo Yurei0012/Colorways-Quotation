@@ -5,7 +5,7 @@
   const app = window.Colorways;
   if (!app) return;
 
-  const { $, escapeHtml, toast, api, reportError, isAdmin } = app;
+  const { $, escapeHtml, toast, api, reportError } = app;
   const text = (value) => String(value ?? "").trim();
   const esc = (value) => escapeHtml(text(value));
   const money = (value) => `₱${Number(value || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -334,7 +334,7 @@
       savedDate: editingQuotation?.savedDate || now.toISOString(),
       createdAt: editingQuotation?.createdAt || now.toISOString(),
       createdBy: editingQuotation?.createdBy || window.ColorwaysAuth.session()?.name || window.ColorwaysAuth.session()?.email || "Workspace user",
-      status: editingQuotation?.status || "Pending",
+      status: editingQuotation?.status || "Not Ordered",
       wholesale: wholesaleToggle.checked,
       total: cartTotal(),
       items: cart.map((line) => {
@@ -712,22 +712,6 @@
   document.addEventListener("click", (event) => { if (event.target.matches("body.quote-enlarged") ) setEnlarged(false); });
 
   /* ---------- Download the quotation as a PDF ---------- */
-
-  // Staff can print and download only after the administrator approves a saved quotation (open it from Saved Quotations).
-  if (!isAdmin) {
-    const note = "Printing and downloading unlock after the administrator approves this quotation. Open it from Saved Quotations.";
-    for (const button of [$("#download-quote"), $("#print-quote")]) {
-      button.disabled = true;
-      button.title = note;
-    }
-    const toolbar = document.querySelector(".preview-toolbar");
-    if (toolbar) {
-      const hint = document.createElement("p");
-      hint.className = "modal__lead";
-      hint.textContent = "Print and Download unlock after the administrator approves this quotation. You can then use them from Saved Quotations.";
-      toolbar.after(hint);
-    }
-  }
 
   $("#download-quote").addEventListener("click", async (event) => {
     const button = event.currentTarget;

@@ -40,38 +40,13 @@
       <tr>
         <td><a class="dashboard-quote-link" href="savedquotations.php">${escapeHtml(`QT-${quotation.quotationNo}`)}</a><time>${escapeHtml(formatDate(quotation.savedAt))}</time></td>
         <td><span class="dashboard-quote-company">${escapeHtml(quotation.company || quotation.client)}</span><small>${escapeHtml(quotation.client)}</small></td>
-        <td><span class="dashboard-statuses"><span class="dashboard-status dashboard-status--${escapeHtml(String(quotation.status).toLowerCase().replaceAll(" ", "-"))}">${escapeHtml(quotation.status)}</span>${quotation.deliveryStatus ? `<span class="dashboard-status dashboard-status--${escapeHtml(quotation.deliveryStatus.toLowerCase())}">${escapeHtml(quotation.deliveryStatus)}</span>` : ""}</span></td>
+        <td><span class="dashboard-status">${escapeHtml(quotation.status)}</span></td>
         <td class="dashboard-table__amount">${escapeHtml(currency.format(quotation.total))}</td>
       </tr>`).join("");
   }
 
-  function renderSales(sales) {
-    if (!sales) return;   // an older backend without the sales report
-    const s = sales.summary;
-    const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
-    $("#sales-total").textContent = currency.format(s.revenue);
-    $("#sales-total-note").textContent = `${plural(s.orders, "ordered quotation")} · ${plural(s.units, "unit")} sold`;
-    $("#sales-month").textContent = currency.format(s.thisMonth.revenue);
-    $("#sales-month-note").textContent = plural(s.thisMonth.orders, "ordered quotation") + " this month";
-    $("#sales-orders").textContent = s.orders.toLocaleString();
-    $("#sales-orders-note").textContent = plural(s.units, "unit") + " sold";
-    $("#sales-delivered").textContent = currency.format(s.delivered.revenue);
-    $("#sales-delivered-note").textContent = plural(s.delivered.orders, "delivered quotation");
-    $("#sales-awaiting").textContent = currency.format(s.awaiting.revenue);
-    $("#sales-awaiting-note").textContent = plural(s.awaiting.orders, "quotation") + " approved or sent";
-    $("#dashboard-sales-items").innerHTML = sales.topItems.length
-      ? sales.topItems.map((item) => `
-        <tr>
-          <td><span class="dashboard-quote-company">${escapeHtml(item.name)}</span><small>${escapeHtml(item.sku || "No SKU")}</small></td>
-          <td>${item.units.toLocaleString()} ${escapeHtml(item.uom)}</td>
-          <td class="dashboard-table__amount">${escapeHtml(currency.format(item.revenue))}</td>
-        </tr>`).join("")
-      : '<tr><td class="dashboard-empty" colspan="3">No ordered quotations yet. Sales appear here once a quotation is approved.</td></tr>';
-  }
-
   function render(data) {
     const { inventory } = data;
-    renderSales(data.sales);
     $("#inventory-items").textContent = inventory.items.toLocaleString();
     $("#inventory-in-stock").textContent = `${inventory.inStock.toLocaleString()} item${inventory.inStock === 1 ? "" : "s"} currently in stock`;
     $("#inventory-low-stock").textContent = inventory.lowStock.toLocaleString();
