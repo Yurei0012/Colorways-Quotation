@@ -10,24 +10,7 @@
     const session = window.ColorwaysAuth && window.ColorwaysAuth.session();
     return Boolean(session && (session.role === "admin" || session.access?.quotation));
   };
-  // Every quotation has two statuses. STATUS follows the approval decision and e-mailing by itself
-  // (Pending, Approved, Rejected, Sent). The DELIVERY status is set only by the administrator, in "Edit Status".
-  const STATUSES = ["Pending", "Approved", "Rejected", "Sent"];
-  const DELIVERY_STATUSES = ["Delivered", "Cancelled"];
-
-  /** Staff can't edit once approval is requested or given, or once it was sent / delivered / cancelled; the administrator always can. */
-  function editLockReason(quotation) {
-    if (!quotation || isAdmin) return "";
-    if (quotation.approval === "requested") return "Locked: approval was requested. Only the administrator can edit it now.";
-    if (quotation.approval === "approved") return "Locked: the administrator approved it. Only the administrator can edit it now.";
-    if (quotation.status === "Sent") return "Locked: it was already sent to the client. Only the administrator can edit it.";
-    if (quotation.deliveryStatus) return `Locked: this quotation is ${quotation.deliveryStatus.toLowerCase()}. Only the administrator can edit it.`;
-    return "";
-  }
-
-  /** Printing and downloading unlock once the administrator approves the quotation (the administrator can always). */
-  const canPrint = (quotation) => Boolean(quotation) && (isAdmin || quotation.approval === "approved");
-  const PRINT_LOCK_NOTE = "Printing and downloading unlock after the administrator approves this quotation.";
+  const STATUSES = ["Pending", "Not Ordered", "Ordered", "Sent", "Cancelled"];
   let footer = null; // PDF footer chosen in Settings
   let loaded = false;
 
@@ -37,8 +20,7 @@
       ...quotation,
       id: String(quotation.id || `quotation-${index + 1}`),
       company: String(quotation.company || "—"),
-      status: STATUSES.includes(quotation.status) ? quotation.status : "Pending",
-      deliveryStatus: DELIVERY_STATUSES.includes(quotation.deliveryStatus) ? quotation.deliveryStatus : "",
+      status: STATUSES.includes(quotation.status) ? quotation.status : "Not Ordered",
       total: Number(quotation.total) || 0,
       items: Array.isArray(quotation.items) ? quotation.items.filter((item) => item && typeof item === "object") : [],
       pdfPageCount: 0,
@@ -88,7 +70,7 @@
     const q = searchTerm.trim().toLowerCase();
     const list = quotations.filter((quotation) => !q || [
       quotation.quotationNo, quotation.company, quotation.client,
-      quotation.createdBy, quotation.status, quotation.deliveryStatus, dateLabel(quotation.savedDate),
+      quotation.createdBy, quotation.status, dateLabel(quotation.savedDate),
     ].some((part) => String(part).toLowerCase().includes(q)));
 
     switch (sortSelect.value) {
@@ -112,7 +94,7 @@
         <td>${esc(quotation.company)}</td>
         <td><span class="saved-stamp"><span>${dateLabel(quotation.savedDate)}</span><span>${timeLabel(quotation.savedDate)}</span></span></td>
         <td>${esc(quotation.createdBy)}</td>
-        <td><span class="saved-statuses"><span class="saved-status saved-status--${quotation.status.toLowerCase().replaceAll(" ", "-")}">${esc(quotation.status)}</span>${quotation.deliveryStatus ? `<span class="saved-status saved-status--${quotation.deliveryStatus.toLowerCase()}">${esc(quotation.deliveryStatus)}</span>` : ""}</span></td>
+        <td><span class="saved-status saved-status--${quotation.status.toLowerCase().replaceAll(" ", "-")}">${esc(quotation.status)}</span></td>
         <td class="saved-amount">${money(quotation.total)}</td>
         ${isAdmin ? `<td><button class="saved-edit-status" type="button" data-action="status" data-id="${esc(quotation.id)}"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m10.8 2.2 3 3L5.2 13.8l-3.4.8.8-3.4z"/><path d="m9.5 3.5 3 3"/></svg> Edit Status</button></td>` : ""}
       </tr>`).join("");
@@ -216,12 +198,8 @@
     count.textContent = quotation ? "1 quotation selected" : "0 quotations selected";
     $("#delete-selected").disabled = !quotation;
     $("#delete-current").disabled = !quotation;
-    $("#print-preview").disabled = !canPrint(quotation);
-    $("#print-preview").title = quotation && !canPrint(quotation) ? PRINT_LOCK_NOTE : "";
-    const lock = editLockReason(quotation);
-    $("#edit-current").disabled = !quotation || !canEditQuotations() || Boolean(lock);
-    $("#edit-current").title = lock;
-    $("#request-revision").hidden = isAdmin;   // the administrator edits directly; this is for staff to ask the admin for a change
+    $("#print-preview").disabled = !quotation;
+    $("#edit-current").disabled = !quotation || !canEditQuotations();
     $("#request-revision").disabled = !quotation;
     $("#preview-client").textContent = quotation?.client || "Select a quotation";
     $("#preview-number").textContent = quotation ? `QT-${quotation.quotationNo}` : "";
@@ -246,26 +224,16 @@
       : "";
     state.dataset.state = approval;
 
-    $("#download-current").disabled = !canPrint(quotation);
-    $("#download-current").title = quotation && !canPrint(quotation) ? PRINT_LOCK_NOTE : "";
+    $("#download-current").disabled = !quotation;
     const requestButton = $("#request-approval");
     requestButton.hidden = isAdmin;
-    requestButton.disabled = !quotation || !["none", "rejected"].includes(approval) || Boolean(quotation.deliveryStatus);
+    requestButton.disabled = !quotation || !["none", "rejected"].includes(approval);
     requestButton.textContent = approval === "requested" ? "Approval requested" : approval === "approved" ? "Approved" : "Request approval";
     $("#approve-current").hidden = !(isAdmin && approval === "requested");
     $("#reject-current").hidden = !(isAdmin && approval === "requested");
     $("#send-current").disabled = !quotation || !(isAdmin || approval === "approved");
 
-    $("#approval-note").textContent = lock_note(quotation, approval);
-  }
-
-  function lock_note(quotation, approval) {
-    const lock = editLockReason(quotation);
-    return lock ? `${lock} ${base_note(quotation, approval)}` : base_note(quotation, approval);
-  }
-
-  function base_note(quotation, approval) {
-    return !quotation
+    $("#approval-note").textContent = !quotation
       ? "Select a quotation to preview, edit, download or send it."
       : isAdmin
         ? "You can send this quotation directly. Employees need your approval first."
@@ -395,13 +363,9 @@
   function openStatus(id) {
     const quotation = quotations.find((item) => item.id === id);
     if (!quotation) return;
-    if (!["Approved", "Sent"].includes(quotation.status)) {
-      toast("Only an approved quotation can be marked Delivered or Cancelled.", 4500);
-      return;
-    }
     selectedId = id;
-    $("#status-quotation-label").textContent = `Quotation QT-${quotation.quotationNo} · ${quotation.company} · now ${quotation.deliveryStatus || "no delivery status yet"}`;
-    $("#status-value").value = quotation.deliveryStatus || "Delivered";
+    $("#status-quotation-label").textContent = `Quotation QT-${quotation.quotationNo} · ${quotation.company}`;
+    $("#status-value").value = quotation.status;
     render();
     statusDialog.showModal();
   }
@@ -468,7 +432,7 @@
     const quotation = selectedQuotation();
     if (!quotation) return;
     try {
-      quotation.deliveryStatus = (await api.patch(`/quotations/${quotation.id}/status`, { status: $("#status-value").value })).status;
+      quotation.status = (await api.patch(`/quotations/${quotation.id}/status`, { status: $("#status-value").value })).status;
     } catch (error) {
       reportError(error);
       return;
@@ -506,8 +470,6 @@
   $("#edit-current").addEventListener("click", () => {
     const quotation = selectedQuotation();
     if (!quotation) return;
-    const lock = editLockReason(quotation);
-    if (lock) { toast(lock, 4500); return; }
     try {
       sessionStorage.setItem("colorways.quotation.edit", JSON.stringify(quotation));
       window.location.href = "quotation.php";

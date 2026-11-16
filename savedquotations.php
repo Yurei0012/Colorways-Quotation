@@ -117,12 +117,14 @@ page_start(['title' => 'Saved Quotations', 'page' => 'saved', 'access' => 'saved
       <div class="modal__body">
         <h2 id="status-title">Edit quotation status</h2>
         <p class="modal__lead" id="status-quotation-label"></p>
-        <label class="field saved-dialog-field" for="status-value">Delivery status</label>
+        <label class="field saved-dialog-field" for="status-value">Status</label>
         <select class="input" id="status-value">
-          <option value="Delivered">Delivered</option>
-          <option value="Cancelled">Cancelled</option>
+          <option>Pending</option>
+          <option>Not Ordered</option>
+          <option>Ordered</option>
+          <option>Sent</option>
+          <option>Cancelled</option>
         </select>
-        <p class="modal__lead">Only the delivery status is set here. Pending, Approved, Rejected and Sent update by themselves.</p>
       </div>
       <div class="modal__foot">
         <button class="button button--ghost" type="button" data-close>Cancel</button>
@@ -137,7 +139,7 @@ page_start(['title' => 'Saved Quotations', 'page' => 'saved', 'access' => 'saved
         <h2 id="revision-title">Request a revision</h2>
         <p class="modal__lead" id="revision-quotation-label"></p>
         <label class="field saved-dialog-field" for="revision-message">What needs to change?</label>
-        <textarea class="input input--area" id="revision-message" rows="4" maxlength="500" required placeholder="Tell the administrator what needs to change"></textarea>
+        <textarea class="input input--area" id="revision-message" rows="4" maxlength="500" required placeholder="Add a short note for the quotation owner"></textarea>
       </div>
       <div class="modal__foot">
         <button class="button button--ghost" type="button" data-close>Cancel</button>

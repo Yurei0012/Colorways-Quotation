@@ -136,7 +136,6 @@ CREATE TABLE IF NOT EXISTS inventory_items (
   special_price DECIMAL(12,2) NOT NULL DEFAULT 0,
   supplier_link VARCHAR(500) NOT NULL DEFAULT '',
   threshold INT NOT NULL DEFAULT 8,
-  low_alert INT NOT NULL DEFAULT 0,
   notes TEXT NULL,
   image {long_text} NULL,
   sort_order INT NOT NULL DEFAULT 0,
@@ -173,7 +172,6 @@ CREATE TABLE IF NOT EXISTS quotations (
   wholesale TINYINT NOT NULL DEFAULT 0,
   total DECIMAL(14,2) NOT NULL DEFAULT 0,
   status VARCHAR(20) NOT NULL DEFAULT 'Pending',
-  delivery_status VARCHAR(20) NOT NULL DEFAULT '',
   quote_date DATE NOT NULL,
   valid_until DATE NOT NULL,
   saved_at DATETIME NOT NULL,
@@ -283,8 +281,6 @@ MIGRATIONS = [
     ("quotations", "sent_to", "VARCHAR(190) NOT NULL DEFAULT ''"),
     ("quotations", "sent_at", "DATETIME NULL"),
     ("activity_logs", "category", "VARCHAR(40) NOT NULL DEFAULT 'Other'"),
-    ("quotations", "delivery_status", "VARCHAR(20) NOT NULL DEFAULT ''"),   # '' / Delivered / Cancelled, set by the administrator
-    ("inventory_items", "low_alert", "INT NOT NULL DEFAULT 0"),   # 0 fine · 1 low · 2 out (what was last announced)
 ]
 
 
@@ -377,14 +373,6 @@ def init_db(app):
     for table, column, ddl in MIGRATIONS:
         if not _has_column(conn, table, column):
             conn.run(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
-    # Older versions had hand-set "Not Ordered" / "Ordered" statuses; statuses now follow the approval flow.
-    conn.run("UPDATE quotations SET status = %s WHERE status = %s", ("Pending", "Not Ordered"))
-    conn.run("UPDATE quotations SET status = %s WHERE status = %s", ("Approved", "Ordered"))
-    # Delivered / Cancelled used to share the one status column; they now live in delivery_status.
-    conn.run("UPDATE quotations SET delivery_status = status WHERE status IN (%s, %s)", ("Delivered", "Cancelled"))
-    conn.run("UPDATE quotations SET status = %s WHERE status IN (%s, %s) AND approval_status = %s",
-             ("Approved", "Delivered", "Cancelled", "approved"))
-    conn.run("UPDATE quotations SET status = %s WHERE status IN (%s, %s)", ("Pending", "Delivered", "Cancelled"))
     conn.commit()
 
     if not conn.one("SELECT id FROM users WHERE role = %s", ("admin",)):

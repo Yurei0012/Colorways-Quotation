@@ -4,8 +4,7 @@ from flask import Blueprint, jsonify
 
 from db import IntegrityError, get_db, insert_row, iso, now_str, num
 from routes import archive
-from security import (actor_name, body, current_user, fail, has_access, log, notify, notify_stock_staff, require, s, to_int,
-                      to_money, valid_id)
+from security import actor_name, body, current_user, fail, has_access, log, notify, require, s, to_int, to_money, valid_id
 
 bp = Blueprint("inventory", __name__, url_prefix="/api")
 
@@ -91,30 +90,6 @@ def restore_supplier(db, p):
     insert_row(db, "suppliers", p, ["id", "name", "created_at"])
 
 
-def check_low_stock(db, only_id=None):
-    """Sends the bell alert the moment an item reaches its low-stock level (and again if it runs out).
-
-    inventory_items.low_alert remembers what was last announced (0 fine · 1 low · 2 out), so each step
-    is announced once; when the item is restocked the memory resets and the next drop alerts again."""
-    where, params = ("", ()) if only_id is None else (" WHERE id = %s", (only_id,))
-    for r in db.all(f"SELECT id, name, sku, stock, uom, threshold, low_alert FROM inventory_items{where}", params):
-        stock, threshold, previous = int(r["stock"]), int(r["threshold"]), int(r["low_alert"] or 0)
-        level = 2 if stock <= 0 else (1 if stock <= threshold else 0)
-        if level == previous:
-            continue
-        # claim the change first so two requests at once can't send the same alert twice
-        if not db.run("UPDATE inventory_items SET low_alert = %s WHERE id = %s AND low_alert = %s", (level, r["id"], previous)):
-            continue
-        if level > previous:
-            unit = r["uom"] or "pc"
-            if level == 2:
-                notify_stock_staff("lowstock", f"Out of stock: {r['name']}",
-                                   f"{r['name']} ({r['sku']}) has run out. Restock it as soon as you can.", "inventory.php")
-            else:
-                notify_stock_staff("lowstock", f"Low stock: {r['name']}",
-                                   f"Only {stock} {unit} left of {r['name']} ({r['sku']}). Alert level is {threshold}.", "inventory.php")
-
-
 def _price(supplier_price, markup):
     return (supplier_price * (1 + markup / Decimal(100))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
@@ -167,7 +142,6 @@ def create():
         f"Supplier: {v['supplier']} · Cost: ₱{v['supplier_price']}\nRetail ₱{v['retail_price']} · Wholesale ₱{v['wholesale_price']} · "
         f"Special ₱{v['special_price']}\nStock: {v['stock']} {v['uom']}")
     notify("inventory", f"Inventory item added: {v['name']}", f"{actor_name()} added SKU {v['sku']}.", "inventory.php")
-    check_low_stock(db, new_id)
     return jsonify(item=serialize(db.one(SELECT + " WHERE i.id = %s", (new_id,)), True)), 201
 
 
@@ -191,7 +165,6 @@ def update(item_id):
         ("Supplier", before["supplier_name"] or "", v["supplier"])) if str(old) != str(new)]
     log("Edited Item Inventory", "Inventory", f"Edited {v['name']} ({v['sku']}).\n" + ("\n".join(changes) or "Only minor details changed."))
     notify("inventory", f"Inventory item updated: {v['name']}", f"{actor_name()} updated SKU {v['sku']}.", "inventory.php")
-    check_low_stock(db, iid)
     return jsonify(item=serialize(db.one(SELECT + " WHERE i.id = %s", (iid,)), True))
 
 

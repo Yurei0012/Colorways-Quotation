@@ -7,8 +7,8 @@ from flask import Blueprint, Response, current_app, jsonify
 from db import IntegrityError, get_db, insert_row, iso, now_str, num
 from pdfgen import build_pdf
 from routes import archive
-from security import (DELIVERY_STATUSES, EMAIL_RE, MailError, actor_name, body, current_user, fail, has_access, log, notify,
-                      require, s, send_mail, to_int, to_money, valid_id)
+from security import (EMAIL_RE, STATUSES, MailError, actor_name, body, current_user, fail, has_access, log, notify, require, s,
+                      send_mail, to_int, to_money, valid_id)
 
 bp = Blueprint("quotations", __name__, url_prefix="/api")
 
@@ -23,7 +23,7 @@ def serialize(r, items):
         "id": str(r["id"]), "quotationNo": r["quotation_no"], "clientId": str(r["client_id"]) if r["client_id"] else "",
         "client": r["client"], "company": r["company"], "contact": r["contact"], "address": r["address"] or "—",
         "mobile": r["mobile"], "designation": r["designation"], "payment": r["payment"], "wholesale": bool(r["wholesale"]),
-        "total": num(r["total"]), "status": r["status"], "deliveryStatus": r["delivery_status"] or "", "date": long_date(r["quote_date"]),
+        "total": num(r["total"]), "status": r["status"], "date": long_date(r["quote_date"]),
         "validUntil": long_date(r["valid_until"]), "savedDate": iso(r["saved_at"]), "createdAt": iso(r["saved_at"]),
         "createdBy": r["created_by"], "createdById": str(r["created_by_id"] or ""), "revisionRequest": r["revision_request"] or "",
         "approval": r["approval_status"], "approvalBy": r["approval_by"], "approvalAt": iso(r["approval_at"]),
@@ -174,17 +174,6 @@ def update(qid):
     row = db.one("SELECT * FROM quotations WHERE id = %s", (qid,))
     if not row:
         fail("This saved quotation no longer exists.", 404)
-    me = current_user()
-    if me["role"] != "admin":
-        # Once approval is requested or given, the quotation is frozen for staff; only the administrator can still change it.
-        if row["approval_status"] in ("requested", "approved"):
-            fail("This quotation can't be edited anymore because approval was " +
-                 ("requested" if row["approval_status"] == "requested" else "given") +
-                 ". Only the administrator can change it now.", 403)
-        if row["status"] == "Sent":
-            fail("This quotation was already sent to the client, so only the administrator can edit it.", 403)
-        if row["delivery_status"]:
-            fail(f"This quotation is {row['delivery_status'].lower()}, so only the administrator can edit it.", 403)
     before = load_all(db, "WHERE id = %s", (qid,))[0]
     client = _header(db, data)
     prev = {str(i["item_id"]): Decimal(str(i["unit_price"])) for i in
@@ -195,14 +184,11 @@ def update(qid):
     contact = row["contact"] if (same(client["name"], row["client"]) and same(client["company"], row["company"])
                                  and same(client["designation"], row["designation"])) else \
         " · ".join(x for x in (client["name"], client["designation"]) if x)
-    # Any change means the earlier approval no longer applies, so the status falls back to Pending.
-    # The delivery status (Delivered / Cancelled) is the administrator's own call and is left alone.
-    new_status = "Pending"
+    # Any change means the earlier approval no longer applies.
     db.run("UPDATE quotations SET client_id=%s, client=%s, company=%s, contact=%s, address=%s, mobile=%s, designation=%s, "
-           "payment=%s, wholesale=%s, total=%s, status=%s, approval_status=%s, approval_by=%s, approval_at=%s, updated_at=%s WHERE id=%s",
+           "payment=%s, wholesale=%s, total=%s, approval_status=%s, approval_by=%s, approval_at=%s, updated_at=%s WHERE id=%s",
            (client["id"], client["name"], client["company"], contact, client["address"], client["mobile"], client["designation"],
-            client["payment_terms"] or "As agreed", int(bool(data.get("wholesale"))), str(total), new_status, "none", "", None,
-            now_str(), qid))
+            client["payment_terms"] or "As agreed", int(bool(data.get("wholesale"))), str(total), "none", "", None, now_str(), qid))
     _save_items(db, qid, lines)
     q = load_all(db, "WHERE id = %s", (qid,))[0]
     log("Quotation Updated", "Quotations",
@@ -224,13 +210,10 @@ def _existing(db, qid):
 def set_status(qid):
     db = get_db()
     row, status = _existing(db, qid), s(body(), "status")
-    if status not in DELIVERY_STATUSES:
-        fail("Only Delivered or Cancelled can be set by hand. Pending, Approved, Rejected and Sent update by themselves.")
-    if row["status"] not in ("Approved", "Sent"):
-        fail("Only an approved quotation can be marked Delivered or Cancelled.", 409)
-    db.run("UPDATE quotations SET delivery_status = %s, updated_at = %s WHERE id = %s", (status, now_str(), row["id"]))
-    log("Updated Quotation Status", "Quotations",
-        f"QT-{row['quotation_no']} ({row['company']}): {row['delivery_status'] or 'no delivery status'} → {status}.")
+    if status not in STATUSES:
+        fail("Choose a valid status.")
+    db.run("UPDATE quotations SET status = %s, updated_at = %s WHERE id = %s", (status, now_str(), row["id"]))
+    log("Updated Quotation Status", "Quotations", f"QT-{row['quotation_no']} ({row['company']}): {row['status']} → {status}.")
     notify("quotation", f"QT-{row['quotation_no']} status updated", f"{actor_name()} changed its status to {status}.",
            "savedquotations.php")
     return jsonify(ok=True, status=status)
@@ -240,8 +223,6 @@ def set_status(qid):
 @require("saved", "quotation")
 def revision(qid):
     db = get_db()
-    if current_user()["role"] == "admin":
-        fail("You are the administrator, so edit the quotation directly instead of requesting a revision.")
     row, note = _existing(db, qid), s(body(), "note", 500, True, "what needs to change")
     db.run("UPDATE quotations SET revision_request = %s, updated_at = %s WHERE id = %s", (note, now_str(), row["id"]))
     log("Requested Quotation Revision", "Quotations", f"QT-{row['quotation_no']} ({row['company']}).\nRequested change: {note}")
@@ -260,10 +241,8 @@ def request_approval(qid):
         fail("Approval was already requested. Please wait for the administrator.", 409)
     if row["approval_status"] == "approved":
         fail("This quotation is already approved.", 409)
-    if row["delivery_status"]:
-        fail(f"This quotation is already {row['delivery_status'].lower()}.", 409)
-    db.run("UPDATE quotations SET approval_status = %s, approval_by = %s, approval_at = %s, status = %s WHERE id = %s",
-           ("requested", "", None, "Pending", row["id"]))
+    db.run("UPDATE quotations SET approval_status = %s, approval_by = %s, approval_at = %s WHERE id = %s",
+           ("requested", "", None, row["id"]))
     q = load_all(db, "WHERE id = %s", (row["id"],))[0]
     log("Requested Approval", "Quotations", f"{actor_name()} asked for approval to send.\n" + summary(q))
     notify("approval", f"Approval requested for QT-{row['quotation_no']}",
@@ -284,13 +263,11 @@ def decide(qid):
     new = "approved" if decision == "approve" else "rejected"
     db.run("UPDATE quotations SET approval_status = %s, approval_by = %s, approval_at = %s WHERE id = %s",
            (new, actor_name(), now_str(), row["id"]))
-    db.run("UPDATE quotations SET status = %s, updated_at = %s WHERE id = %s",   # the status follows the decision
-           ("Approved" if new == "approved" else "Rejected", now_str(), row["id"]))
     q = load_all(db, "WHERE id = %s", (row["id"],))[0]
     log("Approved Quotation" if new == "approved" else "Rejected Quotation", "Quotations",
         f"{actor_name()} {new} sending QT-{row['quotation_no']} (requested by {row['created_by']}).\n" + (f"Note: {note}\n" if note else "") + summary(q))
     notify("approval", f"QT-{row['quotation_no']} {new}",
-           f"Your request was {new} by {actor_name()}. Status: {q['status']}." + (f" Note: {note}" if note else ""), "savedquotations.php",
+           f"Your request was {new} by {actor_name()}." + (f" Note: {note}" if note else ""), "savedquotations.php",
            user_id=row["created_by_id"])
     return jsonify(quotation=q)
 
@@ -345,8 +322,6 @@ def _pdf_response(pdf, number):
 def download(qid):
     db = get_db()
     row = _existing(db, qid)
-    if current_user()["role"] != "admin" and row["approval_status"] != "approved":
-        fail("This quotation can be printed or downloaded only after the administrator approves it.", 403)
     q = load_all(db, "WHERE id = %s", (row["id"],))[0]
     log("Downloaded Quotation", "Quotations", f"{actor_name()} downloaded the PDF of QT-{q['quotationNo']} ({q['company']}).")
     return _pdf_response(_pdf_for(db, q), q["quotationNo"])
@@ -357,8 +332,6 @@ def download(qid):
 def download_draft():
     """PDF of a quotation that hasn't been saved yet (the Download button in the quotation preview)."""
     db, data = get_db(), body()
-    if current_user()["role"] != "admin":
-        fail("Save the quotation and get it approved first. Printing and downloading unlock after the administrator approves it.", 403)
     client = _header(db, data)
     lines = _lines(db, data)
     today = datetime.now(timezone.utc).date()
@@ -390,7 +363,7 @@ def restore(db, p):
     new_id = insert_row(db, "quotations", q, ["id", "quotation_no", "client_id", "client", "company", "contact", "address", "mobile",
                                               "designation", "payment", "wholesale", "total", "status", "quote_date", "valid_until",
                                               "saved_at", "updated_at", "created_by", "created_by_id", "revision_request",
-                                              "approval_status", "approval_by", "approval_at", "sent_to", "sent_at", "delivery_status"])
+                                              "approval_status", "approval_by", "approval_at", "sent_to", "sent_at"])
     for it in items:
         it = {**it, "quotation_id": new_id, "line_no": it.get("line_no", it.get("position", 0))}
         insert_row(db, "quotation_items", it, ["quotation_id", "line_no", "item_id", "name", "brand", "uom", "description", "qty",

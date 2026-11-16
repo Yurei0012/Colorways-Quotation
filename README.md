@@ -65,5 +65,7 @@ detailed, filterable/sortable activity log.
   *Approved* or *Sent* (Pending, Rejected and Cancelled are not counted). It shows total sales, delivered vs. awaiting
   delivery, sales per item and the list of ordered quotations, with a date filter. To count sales differently, change
   `SALE_STATUSES` in `backend/security.py`.
+* Only the administrator can edit a quotation's status. An employee asks for approval; once the admin approves, **Send via
+  email** unlocks and asks for the address. The quotation goes out as a PDF attachment. Editing a quotation clears its approval.
 * Archive: deleted employees, clients, items, suppliers, quotations and presets wait in the Archive until restored or deleted for good.
 * Tests (no MySQL/PHP needed): `python backend/tests/test_api.py` and `python backend/tests/test_mail_and_idle.py`.
