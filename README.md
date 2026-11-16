@@ -50,6 +50,21 @@ default status + Cancelled (admin-only status editing) · approval → send-by-e
 detailed, filterable/sortable activity log.
 
 ## Notes
+* **Two statuses per quotation.** *Status* is automatic: a new quotation is **Pending**; the admin's decision makes it
+  **Approved** or **Rejected**; e-mailing it makes it **Sent**; editing it sends it back to Pending. The *delivery status*
+  (**Delivered** or **Cancelled**) is set only by the administrator in *Edit Status*, and only once the quotation is approved.
+* **Edit lock.** Staff can't edit a quotation once approval is requested or given, once it has been **Sent**, or once it is
+  Delivered / Cancelled (the button is disabled and the server refuses it too). A rejected quotation can be edited and
+  requested again. The administrator can always edit; that clears the approval and puts the status back to Pending.
+* **Approval gate for staff.** Employees can **print, download and e-mail** a quotation only after the administrator
+  approves it (the server enforces this). The administrator can always do all three.
+* **Low-stock alerts.** The moment an item's stock reaches its alert level (or runs out) every administrator, and every
+  employee with Inventory access, gets a bell notification and a message-style pop-up. Each step is announced once; after a
+  restock the next drop alerts again. The server also re-checks on every bell refresh, so no item is missed.
+* **Sales report** (Inventory page, plus a summary on the Dashboard). A sale is a quotation that was ordered: status
+  *Approved* or *Sent* (Pending, Rejected and Cancelled are not counted). It shows total sales, delivered vs. awaiting
+  delivery, sales per item and the list of ordered quotations, with a date filter. To count sales differently, change
+  `SALE_STATUSES` in `backend/security.py`.
 * Only the administrator can edit a quotation's status. An employee asks for approval; once the admin approves, **Send via
   email** unlocks and asks for the address. The quotation goes out as a PDF attachment. Editing a quotation clears its approval.
 * Archive: deleted employees, clients, items, suppliers, quotations and presets wait in the Archive until restored or deleted for good.
