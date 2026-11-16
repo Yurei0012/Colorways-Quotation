@@ -1,6 +1,8 @@
 /* Log page — activity table, search, entry details, single-entry CSV export. */
-(() => {
+(async () => {
   "use strict";
+
+  if (!(await window.ColorwaysBackend.ready)) return;
 
   const app = window.Colorways;
   if (!app) return; // app.js bailed out because nobody is signed in

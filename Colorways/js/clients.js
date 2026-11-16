@@ -1,6 +1,8 @@
 /* Clients page — search, edit and delete. The client list lives in the shared store (app.js). */
-(() => {
+(async () => {
   "use strict";
+
+  if (!(await window.ColorwaysBackend.ready)) return;
 
   const app = window.Colorways;
   if (!app) return; // app.js bailed out because nobody is signed in
