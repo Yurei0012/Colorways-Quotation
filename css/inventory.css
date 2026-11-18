@@ -460,3 +460,71 @@ body[data-page="inventory"] #item-dialog.modal--item {
 :root[data-theme="dark"] .item-info { color: #8ccdf2; background: #10293a; border-color: #1c4660; }
 :root[data-theme="dark"] .price-card { background: #171a20; border-color: #323843; }
 :root[data-theme="dark"] .price-card__result { background: #12151a; }
+
+.sales-report {
+  margin-top: 28px;
+  padding: 20px;
+  background: var(--white);
+  border: 1px solid var(--row-line);
+  border-radius: 10px;
+}
+.sales-report__heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.sales-report__heading h2 { font-size: 19px; font-weight: 600; }
+.sales-report__heading p { margin-top: 4px; font-size: 12px; color: var(--muted); }
+.sales-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+  margin-top: 18px;
+}
+.sales-filter label { display: grid; gap: 5px; font-size: 11px; color: var(--muted); }
+.sales-filter .input { min-width: 150px; height: 38px; }
+.sales-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  margin-top: 18px;
+}
+.sales-summary__card {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 14px 16px;
+  background: #f7f9fb;
+  border: 1px solid var(--row-line);
+  border-radius: 8px;
+}
+.sales-summary__card span { font-size: 11px; color: var(--muted); }
+.sales-summary__card strong { font-size: 22px; overflow-wrap: anywhere; }
+.sales-summary__card small { font-size: 11px; color: var(--muted); }
+.sales-table { margin-top: 22px; }
+.sales-table h3 { margin-bottom: 9px; font-size: 13px; font-weight: 600; }
+.sales-table .table-wrap { max-height: 360px; overflow: auto; }
+.sales-table .data { min-width: 640px; }
+.sales-table .data td { padding: 10px 12px; }
+.sales-empty { padding: 18px !important; color: var(--muted); text-align: center; }
+.sales-status {
+  display: inline-flex;
+  padding: 4px 9px;
+  color: #22794a;
+  background: #e8f7ef;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+:root[data-theme="dark"] .sales-report { background: #171a20; }
+:root[data-theme="dark"] .sales-summary__card { background: #12151a; }
+:root[data-theme="dark"] .sales-status { color: #8de0ad; background: rgba(31, 134, 76, 0.2); }
+
+@media (max-width: 640px) {
+  .sales-report { padding: 14px; }
+  .sales-report__heading { flex-direction: column; }
+  .sales-filter { align-items: stretch; }
+  .sales-filter label, .sales-filter .input { width: 100%; }
+}

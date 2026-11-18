@@ -27,6 +27,13 @@ CREATE TABLE IF NOT EXISTS suppliers (
   created_at DATETIME NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS inventory_categories (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(80) NOT NULL,
+  name_key VARCHAR(160) NOT NULL UNIQUE,
+  created_at DATETIME NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS inventory_items (
   id INT AUTO_INCREMENT PRIMARY KEY,
   name VARCHAR(160) NOT NULL,
@@ -93,6 +100,7 @@ CREATE TABLE IF NOT EXISTS quotations (
   approval_status VARCHAR(20) NOT NULL DEFAULT 'none',
   approval_by VARCHAR(160) NOT NULL DEFAULT '',
   approval_at DATETIME NULL,
+  approval_requested_by_id INT NULL,
   sent_to VARCHAR(190) NOT NULL DEFAULT '',
   sent_at DATETIME NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -54,6 +54,56 @@ def list_suppliers():
     return jsonify(suppliers=[{"id": str(r["id"]), "name": r["name"]} for r in rows])
 
 
+@bp.get("/inventory/categories")
+@require("inventory")
+def list_categories():
+    rows = get_db().all("SELECT id, name FROM inventory_categories ORDER BY name")
+    return jsonify(categories=[{"id": str(r["id"]), "name": r["name"]} for r in rows])
+
+
+@bp.post("/inventory/categories")
+@require("inventory")
+def add_category():
+    db = get_db()
+    name = " ".join(s(body(), "name", 80, True, "the category name").split())
+    name_key = name.casefold()
+    used = db.all("SELECT DISTINCT category FROM inventory_items")
+    if any(name_key == row["category"].strip().casefold() for row in used) or db.one(
+        "SELECT id FROM inventory_categories WHERE name_key = %s", (name_key,)
+    ):
+        fail("A category with this name already exists.", 409)
+
+    try:
+        category_id = db.run(
+            "INSERT INTO inventory_categories (name, name_key, created_at) VALUES (%s, %s, %s)",
+            (name, name_key, now_str()),
+        )
+    except IntegrityError:
+        fail("A category with this name already exists.", 409)
+    log("Added Inventory Category", "Inventory", f"Added the category {name}.")
+    notify("inventory", f"Category added: {name}", f"{actor_name()} added an inventory category.", "inventory.php")
+    return jsonify(category={"id": str(category_id), "name": name}), 201
+
+
+@bp.delete("/inventory/categories/<category_id>")
+@require("inventory")
+def delete_category(category_id):
+    db, cid = get_db(), valid_id(category_id)
+    row = db.one("SELECT * FROM inventory_categories WHERE id = %s", (cid,))
+    if not row:
+        fail("That category no longer exists.", 404)
+    used = db.one("SELECT COUNT(*) AS n FROM inventory_items WHERE LOWER(TRIM(category)) = %s",
+                  (row["name"].lower(),))["n"]
+    if used:
+        fail(f"{row['name']} is used by {used} inventory item{'s' if used != 1 else ''}.", 409)
+
+    archive.add("category", cid, row["name"], "Inventory category", row)
+    db.run("DELETE FROM inventory_categories WHERE id = %s", (cid,))
+    log("Deleted Inventory Category", "Inventory", f"Moved the category {row['name']} to the Archive.")
+    notify("inventory", f"Category archived: {row['name']}", f"{actor_name()} moved an inventory category to the Archive.", "archive.php")
+    return jsonify(ok=True)
+
+
 @bp.post("/suppliers")
 @require("inventory")
 def add_supplier():
@@ -88,6 +138,15 @@ def restore_supplier(db, p):
     if db.one("SELECT id FROM suppliers WHERE LOWER(name) = %s", (p["name"].lower(),)):
         raise IntegrityError("supplier exists")
     insert_row(db, "suppliers", p, ["id", "name", "created_at"])
+
+
+def restore_category(db, p):
+    name = p["name"]
+    name_key = p.get("name_key") or name.casefold()
+    if db.one("SELECT id FROM inventory_categories WHERE name_key = %s", (name_key,)):
+        raise IntegrityError("category exists")
+    insert_row(db, "inventory_categories", {**p, "name_key": name_key},
+               ["id", "name", "name_key", "created_at"])
 
 
 def _price(supplier_price, markup):

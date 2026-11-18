@@ -10,7 +10,7 @@ from security import actor_name, current_user, fail, log, notify, require, valid
 bp = Blueprint("archive", __name__, url_prefix="/api")
 
 TYPE_LABELS = {"employee": "Employee", "client": "Client", "inventory": "Inventory item",
-               "quotation": "Quotation", "preset": "Preset", "supplier": "Supplier"}
+               "quotation": "Quotation", "preset": "Preset", "supplier": "Supplier", "category": "Category"}
 
 
 def add(entity_type, entity_id, title, subtitle, payload):
@@ -38,7 +38,8 @@ def _restore(db, entry, payload):
     kind = entry["entity_type"]
     from routes import clients, employees, inventory, quotations
     fn = {"employee": employees.restore, "client": clients.restore, "inventory": inventory.restore,
-          "quotation": quotations.restore, "preset": quotations.restore_preset, "supplier": inventory.restore_supplier}[kind]
+          "quotation": quotations.restore, "preset": quotations.restore_preset, "supplier": inventory.restore_supplier,
+          "category": inventory.restore_category}[kind]
     return fn(db, payload)
 
 

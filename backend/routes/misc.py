@@ -33,6 +33,8 @@ def logs():
 @require(admin=True)
 def dashboard():
     db = get_db()
+    from routes.sales import overview as sales_overview
+
     inventory = db.one(
         "SELECT COUNT(*) AS items, "
         "COALESCE(SUM(CASE WHEN stock > 0 THEN 1 ELSE 0 END), 0) AS in_stock, "
@@ -47,6 +49,7 @@ def dashboard():
         "SELECT id, quotation_no, company, client, total, status, saved_at FROM quotations "
         "ORDER BY saved_at DESC, id DESC LIMIT 10")
     return jsonify(
+        sales=sales_overview(db),
         inventory={
             "items": int(inventory["items"]), "inStock": int(inventory["in_stock"]),
             "lowStock": int(inventory["low_stock"]), "outOfStock": int(inventory["out_of_stock"]),

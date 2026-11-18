@@ -24,11 +24,11 @@ def create_app(overrides=None):
     database.init_db(app)
     app.teardown_appcontext(database.close_db)
 
-    from routes import archive, auth, clients, employees, inventory, misc, quotations
-    for module in (auth, employees, clients, inventory, quotations, archive, misc):
+    from routes import archive, auth, clients, employees, inventory, misc, quotations, sales
+    for module in (auth, employees, clients, inventory, quotations, archive, misc, sales):
         app.register_blueprint(module.bp)
 
-    # ---- CORS: the pages (Apache, http://localhost/Colorways) call this API on another port.
+    # ---- CORS: the pages (Apache, e.g. http://localhost/<project-folder>) call this API on another port.
     def origin_ok(origin):
         return bool(origin) and (LOCAL_ORIGIN.match(origin) or origin in app.config["CORS_ORIGINS"])
 
@@ -77,7 +77,7 @@ def create_app(overrides=None):
     @app.get("/")
     def home():
         return jsonify(app="Colorways API", status="running",
-                       note="The website is served by Apache (XAMPP): open http://localhost/Colorways/")
+                       note=f"The website is served by Apache (XAMPP): open {app.config['SITE_URL']}/")
 
     return app
 
@@ -86,5 +86,5 @@ if __name__ == "__main__":
     application = create_app()
     cfg = application.config
     print(f"\nColorways API running at http://{cfg['HOST']}:{cfg['PORT']}  (database: {cfg['DB_ENGINE']})")
-    print("Open the site at http://localhost/Colorways/  (Apache must be running in XAMPP).\n")
+    print(f"Open the site at {cfg['SITE_URL']}/  (Apache must be running in XAMPP).\n")
     application.run(host=cfg["HOST"], port=cfg["PORT"], debug=cfg["DEBUG"], use_reloader=False)

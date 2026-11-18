@@ -18,10 +18,12 @@
       if (location.port === "5500") {
         login.protocol = "http:";
         login.port = "";
+        login.hostname = "localhost";
+        login.pathname = "/Colorways-Sales/login.php";
       }
       location.replace(login.href);
     })();
-  </script> 
+  </script>
 </head>
 <body>
   <p>Opening Colorways sign in… If you are not redirected, use

@@ -17,6 +17,7 @@ page_start(['title' => 'Archive', 'page' => 'archive', 'role' => 'admin', 'crumb
             <option value="inventory">Inventory items</option>
             <option value="quotation">Quotations</option>
             <option value="preset">Presets</option>
+            <option value="category">Categories</option>
           </select>
         </div>
         <p class="count" id="count" aria-live="polite"></p>

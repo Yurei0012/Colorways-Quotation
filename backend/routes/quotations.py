@@ -186,9 +186,11 @@ def update(qid):
         " · ".join(x for x in (client["name"], client["designation"]) if x)
     # Any change means the earlier approval no longer applies.
     db.run("UPDATE quotations SET client_id=%s, client=%s, company=%s, contact=%s, address=%s, mobile=%s, designation=%s, "
-           "payment=%s, wholesale=%s, total=%s, approval_status=%s, approval_by=%s, approval_at=%s, updated_at=%s WHERE id=%s",
+           "payment=%s, wholesale=%s, total=%s, approval_status=%s, approval_by=%s, approval_at=%s, "
+           "approval_requested_by_id=%s, updated_at=%s WHERE id=%s",
            (client["id"], client["name"], client["company"], contact, client["address"], client["mobile"], client["designation"],
-            client["payment_terms"] or "As agreed", int(bool(data.get("wholesale"))), str(total), "none", "", None, now_str(), qid))
+            client["payment_terms"] or "As agreed", int(bool(data.get("wholesale"))), str(total), "none", "", None, None,
+            now_str(), qid))
     _save_items(db, qid, lines)
     q = load_all(db, "WHERE id = %s", (qid,))[0]
     log("Quotation Updated", "Quotations",
@@ -235,14 +237,15 @@ def revision(qid):
 @bp.post("/quotations/<qid>/request-approval")
 @require("saved", "quotation")
 def request_approval(qid):
-    db = get_db()
+    db, me = get_db(), current_user()
     row = _existing(db, qid)
     if row["approval_status"] == "requested":
         fail("Approval was already requested. Please wait for the administrator.", 409)
     if row["approval_status"] == "approved":
         fail("This quotation is already approved.", 409)
-    db.run("UPDATE quotations SET approval_status = %s, approval_by = %s, approval_at = %s WHERE id = %s",
-           ("requested", "", None, row["id"]))
+    db.run("UPDATE quotations SET approval_status = %s, approval_by = %s, approval_at = %s, "
+           "approval_requested_by_id = %s WHERE id = %s",
+           ("requested", "", None, me["id"], row["id"]))
     q = load_all(db, "WHERE id = %s", (row["id"],))[0]
     log("Requested Approval", "Quotations", f"{actor_name()} asked for approval to send.\n" + summary(q))
     notify("approval", f"Approval requested for QT-{row['quotation_no']}",
@@ -266,9 +269,11 @@ def decide(qid):
     q = load_all(db, "WHERE id = %s", (row["id"],))[0]
     log("Approved Quotation" if new == "approved" else "Rejected Quotation", "Quotations",
         f"{actor_name()} {new} sending QT-{row['quotation_no']} (requested by {row['created_by']}).\n" + (f"Note: {note}\n" if note else "") + summary(q))
-    notify("approval", f"QT-{row['quotation_no']} {new}",
-           f"Your request was {new} by {actor_name()}." + (f" Note: {note}" if note else ""), "savedquotations.php",
-           user_id=row["created_by_id"])
+    requester_id = row["approval_requested_by_id"]
+    if requester_id is not None:
+        notify("approval", f"QT-{row['quotation_no']} {new}",
+               f"Your request was {new} by {actor_name()}." + (f" Note: {note}" if note else ""),
+               "savedquotations.php", user_id=requester_id)
     return jsonify(quotation=q)
 
 
@@ -363,7 +368,8 @@ def restore(db, p):
     new_id = insert_row(db, "quotations", q, ["id", "quotation_no", "client_id", "client", "company", "contact", "address", "mobile",
                                               "designation", "payment", "wholesale", "total", "status", "quote_date", "valid_until",
                                               "saved_at", "updated_at", "created_by", "created_by_id", "revision_request",
-                                              "approval_status", "approval_by", "approval_at", "sent_to", "sent_at"])
+                                              "approval_status", "approval_by", "approval_at", "approval_requested_by_id",
+                                              "sent_to", "sent_at"])
     for it in items:
         it = {**it, "quotation_id": new_id, "line_no": it.get("line_no", it.get("position", 0))}
         insert_row(db, "quotation_items", it, ["quotation_id", "line_no", "item_id", "name", "brand", "uom", "description", "qty",

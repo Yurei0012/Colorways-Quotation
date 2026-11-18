@@ -31,6 +31,8 @@ with app.app_context():
     check("password is hashed", get_db().one("SELECT password_hash FROM users")["password_hash"] != "123456bro")
     for t in ("clients", "inventory_items", "quotations", "suppliers", "archive"):
         check(f"{t} starts empty", get_db().one(f"SELECT COUNT(*) AS n FROM {t}")["n"] == 0)
+    check("default inventory categories are initialized",
+          get_db().one("SELECT COUNT(*) AS n FROM inventory_categories")["n"] == 9)
 
 # ---- employees (the server makes a temporary password and e-mails it)
 s, d = call("post", "/employees", A, json={"name": "Maria", "email": "bad", "access": {}}); check("bad email rejected", s == 400)
@@ -69,15 +71,31 @@ s, d = call("post", "/suppliers", A, json={"name": "Shopee"}); check("add suppli
 s, d2 = call("post", "/suppliers", A, json={"name": "Temp Supplier"}); TS = d2["supplier"]["id"]
 check("delete unused supplier", call("delete", f"/suppliers/{TS}", A)[0] == 200)
 check("duplicate supplier", call("post", "/suppliers", A, json={"name": "shopee"})[0] == 409)
-item = {"name": "A4 Bondpaper", "brand": "Double A", "sku": "INV-001", "category": "Paper", "supplier": "Shopee", "uom": "ream",
+s, d = call("post", "/inventory/categories", A, json={"name": "Specialty Paper"})
+check("add inventory category", s == 201 and d["category"]["name"] == "Specialty Paper")
+CATEGORY = d["category"]["id"]
+check("inventory category persists", any(c["name"] == "Specialty Paper" for c in call("get", "/inventory/categories", A)[1]["categories"]))
+check("duplicate inventory category is case-insensitive", call("post", "/inventory/categories", A, json={"name": "specialty paper"})[0] == 409)
+check("default category cannot be duplicated", call("post", "/inventory/categories", A, json={"name": "Office Supplies"})[0] == 409)
+office = next(x for x in call("get", "/inventory/categories", A)[1]["categories"] if x["name"] == "Office Supplies")
+check("unused built-in category can be deleted",
+      call("delete", f"/inventory/categories/{office['id']}", A)[0] == 200)
+office_archive = next(x for x in call("get", "/archive", A)[1]["entries"] if x["type"] == "category" and x["title"] == "Office Supplies")
+check("deleted built-in category can be restored",
+      call("post", f"/archive/{office_archive['id']}/restore", A)[0] == 200
+      and any(x["name"] == "Office Supplies" for x in call("get", "/inventory/categories", A)[1]["categories"]))
+check("employee without inventory access cannot manage categories", call("get", "/inventory/categories", M)[0] == 403)
+item = {"name": "A4 Bondpaper", "brand": "Double A", "sku": "INV-001", "category": "Specialty Paper", "supplier": "Shopee", "uom": "ream",
         "stock": 24, "threshold": 8, "supplierPrice": 180, "retailMarkup": 10, "wholesaleMarkup": 5, "specialMarkup": 2, "image": ""}
 s, d = call("post", "/inventory", A, json=item); check("add item", s == 201)
 I1 = d["item"]; check("prices computed server-side", I1["retailPrice"] == 198 and I1["wholesalePrice"] == 189 and I1["specialPrice"] == 183.6, I1)
+check("category already used by an item cannot be duplicated", call("post", "/inventory/categories", A, json={"name": "specialty paper"})[0] == 409)
+check("category in use cannot be deleted", call("delete", f"/inventory/categories/{CATEGORY}", A)[0] == 409)
 check("duplicate SKU -> 409", call("post", "/inventory", A, json={**item, "name": "other"})[0] == 409)
 check("negative stock rejected", call("post", "/inventory", A, json={**item, "sku": "X", "stock": -1})[0] == 400)
 check("fractional stock rejected", call("post", "/inventory", A, json={**item, "sku": "X", "stock": 1.5})[0] == 400)
 check("bad link rejected", call("post", "/inventory", A, json={**item, "sku": "X", "supplierLink": "ftp://a"})[0] == 400)
-s, d = call("post", "/inventory", A, json={**item, "name": "Gel Pen", "sku": "INV-002", "supplierPrice": 72.5, "uom": "box"}); I2 = d["item"]
+s, d = call("post", "/inventory", A, json={**item, "name": "Gel Pen", "sku": "INV-002", "category": "Writing Supplies", "supplierPrice": 72.5, "uom": "box"}); I2 = d["item"]
 s, d = call("get", "/inventory", M)
 check("quotation-only user sees catalogue but NOT supplier cost", s == 200 and "supplierPrice" not in d["items"][0] and "supplier" not in d["items"][0])
 s, d = call("get", "/inventory", A); check("admin sees supplier cost", d["items"][0]["supplierPrice"] == 180)
@@ -112,11 +130,30 @@ check("zero qty rejected", call("post", "/quotations", M, json={**q, "items": [{
 check("unknown client rejected", call("post", "/quotations", M, json={**q, "clientId": "999"})[0] == 400)
 s, d = call("put", f"/quotations/{Q['id']}", M, json={**q, "wholesale": True}); check("edit quotation (wholesale)", s == 200 and d["quotation"]["items"][0]["unitPrice"] == 189, d)
 check("edit keeps number", d["quotation"]["quotationNo"] == Q["quotationNo"])
+Q = d["quotation"]
 check("new quotations default to Pending", Q["status"] == "Pending" and Q["approval"] == "none")
 check("employee cannot edit status", call("patch", f"/quotations/{Q['id']}/status", M, json={"status": "Sent"})[0] == 403)
+check("employee without inventory access cannot view sales", call("get", "/sales", M)[0] == 403)
+check("sales report excludes pending quotations", call("get", "/sales", A)[1]["summary"]["orders"] == 0)
+check("admin can mark a quotation Ordered",
+      call("patch", f"/quotations/{Q['id']}/status", A, json={"status": "Ordered"})[0] == 200)
+s, sales = call("get", "/sales", A)
+check("sales report counts ordered quotations and items",
+      s == 200 and sales["summary"]["orders"] == 1 and sales["summary"]["units"] == 5
+      and abs(sales["summary"]["revenue"] - Q["total"]) < 0.001
+      and sales["summary"]["thisMonth"]["units"] == 5
+      and {item["sku"] for item in sales["items"]} == {"INV-001", "INV-002"}, sales)
+check("sales date filter excludes out-of-range quotations",
+      call("get", "/sales?from=2099-01-01", A)[1]["summary"]["orders"] == 0)
+check("sales rejects invalid calendar dates", call("get", "/sales?from=2026-02-30", A)[0] == 400)
+sales_pdf = c.get("/api/sales/pdf", headers={"Authorization": f"Bearer {A}"})
+check("sales report PDF downloads", sales_pdf.status_code == 200 and sales_pdf.data[:5] == b"%PDF-")
+check("sales report status can be reset", call("patch", f"/quotations/{Q['id']}/status", A, json={"status": "Pending"})[0] == 200)
 status, dashboard = call("get", "/dashboard", A)
 check("admin dashboard returns inventory, logs, and quotations", status == 200 and
-      {"inventory", "logs", "quotations"} <= set(dashboard), dashboard)
+      {"inventory", "logs", "quotations", "sales"} <= set(dashboard), dashboard)
+check("dashboard provides sales summary", dashboard["sales"]["summary"]["orders"] == 0
+      and "thisMonth" in dashboard["sales"]["summary"], dashboard.get("sales"))
 check("dashboard inventory summary uses current stock and supplier costs",
       dashboard["inventory"] == {"items": 2, "inStock": 2, "lowStock": 1, "outOfStock": 0, "stockValue": 2280.0},
       dashboard.get("inventory"))
@@ -132,16 +169,38 @@ check("admin sets Cancelled", call("patch", f"/quotations/{Q['id']}/status", A, 
 check("admin sets back to Pending", call("patch", f"/quotations/{Q['id']}/status", A, json={"status": "Pending"})[0] == 200)
 check("bad status rejected", call("patch", f"/quotations/{Q['id']}/status", A, json={"status": "Hacked"})[0] == 400)
 # approval + e-mail
+s, requester_data = call("post", "/employees", A, json={
+    "name": "Approval Requester", "email": "requester@x.com", "access": {"quotation": True, "saved": True},
+})
+check("create separate approval requester", s == 201)
+requester_password = requester_data["tempPassword"]
+s, requester_login = call("post", "/auth/login", json={"account": "requester@x.com", "password": requester_password})
+check("approval requester signs in", s == 200 and requester_login["user"]["mustChange"])
+s, requester_password_change = call(
+    "post", "/profile/password", requester_login["token"],
+    json={"current": requester_password, "password": "requester123"},
+)
+check("approval requester sets password", s == 200)
+R = requester_password_change["token"]
 check("employee cannot send before approval", call("post", f"/quotations/{Q['id']}/send", M, json={"to": "c@x.com"})[0] == 403)
-check("request approval", call("post", f"/quotations/{Q['id']}/request-approval", M)[0] == 200)
-check("request twice -> 409", call("post", f"/quotations/{Q['id']}/request-approval", M)[0] == 409)
+check("request approval", call("post", f"/quotations/{Q['id']}/request-approval", R)[0] == 200)
+check("request twice -> 409", call("post", f"/quotations/{Q['id']}/request-approval", R)[0] == 409)
 check("still cannot send while pending", call("post", f"/quotations/{Q['id']}/send", M, json={"to": "c@x.com"})[0] == 403)
-check("employee cannot approve", call("post", f"/quotations/{Q['id']}/approval", M, json={"decision": "approve"})[0] == 403)
+check("employee cannot approve", call("post", f"/quotations/{Q['id']}/approval", R, json={"decision": "approve"})[0] == 403)
 check("admin sees notification of the request", any("Approval requested" in n["title"] for n in call("get", "/notifications", A)[1]["notifications"]))
 check("admin rejects", call("post", f"/quotations/{Q['id']}/approval", A, json={"decision": "reject", "note": "fix qty"})[0] == 200)
-check("employee told about rejection", any("rejected" in n["title"] for n in call("get", "/notifications", M)[1]["notifications"]))
-check("employee re-requests", call("post", f"/quotations/{Q['id']}/request-approval", M)[0] == 200)
+rejection_title = f"QT-{Q['quotationNo']} rejected"
+check("approval rejection goes to the requester",
+      any(n["title"] == rejection_title for n in call("get", "/notifications", R)[1]["notifications"]))
+check("approval rejection is not sent to the quotation creator",
+      not any(n["title"] == rejection_title for n in call("get", "/notifications", M)[1]["notifications"]))
+check("employee re-requests", call("post", f"/quotations/{Q['id']}/request-approval", R)[0] == 200)
 check("admin approves", call("post", f"/quotations/{Q['id']}/approval", A, json={"decision": "approve"})[1]["quotation"]["approval"] == "approved")
+approval_title = f"QT-{Q['quotationNo']} approved"
+check("approval result goes to the requester",
+      any(n["title"] == approval_title for n in call("get", "/notifications", R)[1]["notifications"]))
+check("approval result is not sent to the quotation creator",
+      not any(n["title"] == approval_title for n in call("get", "/notifications", M)[1]["notifications"]))
 check("send needs a valid email", call("post", f"/quotations/{Q['id']}/send", M, json={"to": "nope"})[0] == 400)
 s, d = call("post", f"/quotations/{Q['id']}/send", M, json={"to": "client@x.com", "message": "Hello"})
 check("approved quotation can be e-mailed by employee", s == 200 and d["quotation"]["sentTo"] == "client@x.com" and d["quotation"]["status"] == "Sent", d)
@@ -194,20 +253,22 @@ check("delete client needs clients access", call("delete", f"/clients/{C1['id']}
 check("deleted client gone", all(x["id"] != C1["id"] for x in call("get", "/clients", A)[1]["clients"]))
 check("delete quotation", call("delete", f"/quotations/{Q['id']}", M)[0] == 200)
 check("delete inventory item", call("delete", f"/inventory/{I1['id']}", A)[0] == 200)
+check("delete unused category moves it to archive", call("delete", f"/inventory/categories/{CATEGORY}", A)[0] == 200)
 check("delete employee", call("delete", f"/employees/{E}", A)[0] == 200)
 check("deleted employee's token stops working", call("get", "/auth/me", M)[0] == 401)
 check("deleted employee cannot log in", call("post", "/auth/login", json={"account": "maria.s@x.com", "password": "newpassword1"})[0] == 401)
 check("delete preset", call("delete", f"/presets/{P['id']}", A)[0] in (200, 403))  # admin has all access
 s, d = call("get", "/archive", A); types = sorted(e["type"] for e in d["entries"])
-check("archive holds every deleted record", types == ["client", "employee", "inventory", "preset", "quotation", "supplier"], types)
+check("archive holds every deleted record", types == ["category", "client", "employee", "inventory", "preset", "quotation", "supplier"], types)
 with app.app_context():
     from db import get_db
     check("archived quotation items removed with parent (cascade)", get_db().one("SELECT COUNT(*) AS n FROM quotation_items WHERE quotation_id = %s", (Q["id"],))["n"] == 0)
 ids = {e["type"]: e["id"] for e in d["entries"]}
-for kind in ("client", "quotation", "inventory", "employee", "preset", "supplier"):
+for kind in ("category", "client", "quotation", "inventory", "employee", "preset", "supplier"):
     s, r = call("post", f"/archive/{ids[kind]}/restore", A); check(f"restore {kind}", s == 200, r)
 check("restored employee can log in again with same password", call("post", "/auth/login", json={"account": "maria.s@x.com", "password": "newpassword1"})[0] == 200)
 check("restored supplier is back", any(x["name"] == "Temp Supplier" for x in call("get", "/suppliers", A)[1]["suppliers"]))
+check("restored category is back", any(x["name"] == "Specialty Paper" for x in call("get", "/inventory/categories", A)[1]["categories"]))
 s, d = call("get", "/quotations", A); rq = [x for x in d["quotations"] if x["id"] == Q["id"]][0]
 check("restored quotation keeps items, number and total", len(rq["items"]) == 2 and rq["quotationNo"] == Q["quotationNo"] and rq["total"] == Q["total"] if False else len(rq["items"]) == 2 and rq["quotationNo"] == Q["quotationNo"])
 check("archive empty after restoring", call("get", "/archive", A)[1]["entries"] == [])

@@ -1,6 +1,7 @@
 """Builds the quotation PDF (the same layout as the on-screen document). Used for Download and for e-mail attachments."""
 import io
 import os
+from datetime import datetime, timezone
 from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
@@ -122,5 +123,95 @@ def build_pdf(q, footer=None, client=None):
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=14 * mm, bottomMargin=24 * mm,
                             title=f"Quotation QT-{q['quotationNo']}", author="Colorways")
     canvas_cls = type("FooterCanvas", (_Numbered,), {"footer": footer})
+    doc.build(story, canvasmaker=canvas_cls)
+    return buf.getvalue()
+
+
+def build_sales_pdf(report):
+    """Create a printable sales report from the existing sales report data."""
+    from reportlab.lib.styles import getSampleStyleSheet
+
+    summary = report["summary"]
+    styles = getSampleStyleSheet()
+    styles.add(ParagraphStyle("SalesTitle", parent=styles["Title"], fontSize=18, leading=22, alignment=TA_CENTER,
+                              textColor=colors.HexColor("#25364a"), spaceAfter=3 * mm))
+    styles.add(ParagraphStyle("SalesSection", parent=styles["Heading2"], fontSize=12, leading=15,
+                              textColor=colors.HexColor("#25364a"), spaceBefore=5 * mm, spaceAfter=2 * mm))
+    styles.add(ParagraphStyle("SalesCell", parent=styles["BodyText"], fontSize=8, leading=10))
+    styles.add(ParagraphStyle("SalesCellRight", parent=styles["SalesCell"], alignment=TA_RIGHT))
+
+    def cell(value, right=False):
+        return Paragraph(escape(str(value)), styles["SalesCellRight" if right else "SalesCell"])
+
+    def amount(value):
+        return f"P{float(value or 0):,.2f}"
+
+    start, end = report["range"]["from"], report["range"]["to"]
+    period = f"{start or 'Beginning'} to {end or 'Present'}" if start or end else "All time"
+    generated = datetime.now(timezone.utc).strftime("%d %b %Y, %H:%M UTC")
+    story = [
+        Paragraph("Sales Report", styles["SalesTitle"]),
+        Paragraph(f"Generated: {generated}<br/>Reporting period: {escape(period)}", styles["SalesCell"]),
+        Spacer(1, 3 * mm),
+        Paragraph("Sales Summary", styles["SalesSection"]),
+    ]
+
+    summary_rows = [
+        ["Gross sales", amount(summary["revenue"])],
+        ["Ordered quotations", f"{summary['orders']:,}"],
+        ["Units sold", f"{summary['units']:,}"],
+        ["Sales this month", f"{amount(summary['thisMonth']['revenue'])} · {summary['thisMonth']['orders']:,} orders"],
+    ]
+    summary_table = Table([[cell(label), cell(value, True)] for label, value in summary_rows],
+                          colWidths=[90 * mm, 84 * mm])
+    summary_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#f5f7fa")),
+        ("LINEBELOW", (0, 0), (-1, -1), 0.4, colors.HexColor("#dce2e8")),
+        ("LEFTPADDING", (0, 0), (-1, -1), 7), ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+        ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    story.append(summary_table)
+
+    story.append(Paragraph("Sales by Item", styles["SalesSection"]))
+    item_rows = [[cell(value) for value in ("Item", "SKU", "Units sold", "Sales")]]
+    item_rows.extend([[cell(item["name"]), cell(item["sku"] or "—"), cell(f"{item['units']:,}"),
+                       cell(amount(item["revenue"]), True)] for item in report["items"]])
+    if not report["items"]:
+        item_rows.append([cell("No ordered quotation items for this period."), cell(""), cell(""), cell("")])
+    item_table = Table(item_rows, colWidths=[76 * mm, 35 * mm, 29 * mm, 34 * mm], repeatRows=1)
+    item_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#eaf1f7")),
+        ("LINEBELOW", (0, 0), (-1, 0), 0.7, colors.HexColor("#9aa9b8")),
+        ("LINEBELOW", (0, 0), (-1, -1), 0.35, colors.HexColor("#e1e5e9")),
+        ("ALIGN", (2, 0), (-1, -1), "RIGHT"), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 5), ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+        ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    story.append(item_table)
+
+    story.append(Paragraph("Ordered Quotations", styles["SalesSection"]))
+    order_rows = [[cell(value) for value in ("Date", "Quotation", "Client", "Status", "Total")]]
+    order_rows.extend([
+        [cell(order["date"]), cell(f"QT-{order['quotationNo']}"), cell(order["company"] or order["client"]),
+         cell(order["status"]), cell(amount(order["total"]), True)]
+        for order in report["orders"]
+    ])
+    if not report["orders"]:
+        order_rows.append([cell("No ordered quotations for this period."), cell(""), cell(""), cell(""), cell("")])
+    order_table = Table(order_rows, colWidths=[25 * mm, 28 * mm, 67 * mm, 28 * mm, 26 * mm], repeatRows=1)
+    order_table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#eaf1f7")),
+        ("LINEBELOW", (0, 0), (-1, 0), 0.7, colors.HexColor("#9aa9b8")),
+        ("LINEBELOW", (0, 0), (-1, -1), 0.35, colors.HexColor("#e1e5e9")),
+        ("ALIGN", (-1, 0), (-1, -1), "RIGHT"), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4), ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+        ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    story.append(order_table)
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm,
+                            topMargin=16 * mm, bottomMargin=20 * mm, title="Sales Report", author="Colorways")
+    canvas_cls = type("SalesCanvas", (_Numbered,), {"footer": {"pageNumbers": True}})
     doc.build(story, canvasmaker=canvas_cls)
     return buf.getvalue()

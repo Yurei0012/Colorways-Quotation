@@ -41,6 +41,18 @@ page_start(['title' => 'Dashboard', 'page' => 'dashboard', 'role' => 'admin', 'c
         </article>
       </section>
 
+      <section class="dashboard-panel dashboard-sales" aria-labelledby="dashboard-sales-title">
+        <div class="dashboard-panel__head">
+          <div><h2 id="dashboard-sales-title">Sales this month</h2><p>Quotations marked Ordered</p></div>
+          <a href="inventory.php#sales-report">Open sales report</a>
+        </div>
+        <div class="dashboard-sales__metrics">
+          <div><span>Revenue</span><strong id="dashboard-sales-revenue">₱0.00</strong></div>
+          <div><span>Ordered quotations</span><strong id="dashboard-sales-orders">0</strong></div>
+          <div><span>Units sold</span><strong id="dashboard-sales-units">0</strong></div>
+        </div>
+      </section>
+
       <div class="dashboard__sections">
         <section class="dashboard-panel" aria-labelledby="dashboard-logs-title">
           <div class="dashboard-panel__head">

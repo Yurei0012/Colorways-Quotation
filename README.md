@@ -18,12 +18,13 @@ How it fits together: **Apache (XAMPP)** serves the PHP pages → the pages' Jav
 `php/mailer.php` which sends it with **PHPMailer**.
 
 ## One-time setup
-1. Keep the `Colorways` folder under XAMPP's `htdocs`. The folder name and path under `htdocs` can vary;
-   `index.html` forwards to `login.php` in the same folder.
+1. Keep the project folder under XAMPP's `htdocs`. The folder name and path under `htdocs` can vary;
+   `index.html` forwards to `login.php` in the same folder. If you keep it under a different folder name,
+   update `backend/.env` with the matching `SITE_URL` and `MAIL_URL` values or let the defaults infer the folder name.
 2. Open the **XAMPP Control Panel** and **Start** both **Apache** and **MySQL**.
-3. PHPMailer: open a terminal in `htdocs\Colorways` (or your chosen folder) and run `composer install`
+3. PHPMailer: open a terminal in your project folder (for example `htdocs\Colorways` or `htdocs\Colorways-Quotation-colorways-latest-testing`) and run `composer install`
    (needs [Composer](https://getcomposer.org); it creates the `vendor` folder).
-4. Flask: open a terminal in `htdocs\Colorways\backend` (or the matching `backend` folder) and run
+4. Flask: open a terminal in the matching `backend` folder and run
    ```
    pip install -r requirements.txt
    copy .env.example .env
@@ -34,22 +35,36 @@ How it fits together: **Apache (XAMPP)** serves the PHP pages → the pages' Jav
 
 ## Every time
 1. XAMPP: Apache + MySQL running.
-2. `cd htdocs\Colorways-PHP-Integration\Colorways\backend` then `python app.py` — leave it open. The first start creates the database
-   `colorways`, every table and the one administrator. (You can look at it in phpMyAdmin: http://localhost/phpmyadmin)
-3. Open `http://localhost/<folder-path>/index.html` in a browser, replacing `<folder-path>` with the path to
-   `Colorways` under `htdocs` (for example, `Colorways/index.html` if the folder is directly inside `htdocs`).
-   VS Code Live Server redirects to the matching Apache URL because Live Server does not execute PHP.
+2. Open a terminal in this project's `backend` folder and run `python app.py`; leave it running. This sales-enabled copy
+   uses port 5001 so it does not replace another Colorways API.
+3. Open `http://localhost/Colorways-Sales/index.html` in a browser. In this workspace, XAMPP's `Colorways-Sales`
+   directory points to this project; the existing `http://localhost/Colorways` install is left unchanged.
+   VS Code Live Server redirects to the Apache URL because Live Server does not execute PHP.
    Sign in with account `Admin`, password `123456bro`.
 
 ## What's new in this version
 Landing page · everything moved to PHP · shared smooth sidebar hover · Add Client + full client form (Company ID, TIN,
-landline, industry…) · Enlarge quotation table · night-mode quotation module · saved date with time · unsaved quotation
-kept in the browser · supplier delete (to Archive) · Download (PDF) in both previews · employee registration beside the
+landline, industry…) · inventory category management · Enlarge quotation table · night-mode quotation module · saved date
+with time · unsaved quotation kept in the browser · supplier delete (to Archive) · Download (PDF) in both previews · employee registration beside the
 list, e-mailing the username + a temporary password (changed at first sign-in) · admin-set idle sign-out · Pending
 default status + Cancelled (admin-only status editing) · approval → send-by-email flow · bell notifications ·
 detailed, filterable/sortable activity log.
 
 ## Notes
+* **Two statuses per quotation.** *Status* is automatic: a new quotation is **Pending**; the admin's decision makes it
+  **Approved** or **Rejected**; e-mailing it makes it **Sent**; editing it sends it back to Pending. The *delivery status*
+  (**Delivered** or **Cancelled**) is set only by the administrator in *Edit Status*, and only once the quotation is approved.
+* **Edit lock.** Staff can't edit a quotation once approval is requested or given, once it has been **Sent**, or once it is
+  Delivered / Cancelled (the button is disabled and the server refuses it too). A rejected quotation can be edited and
+  requested again. The administrator can always edit; that clears the approval and puts the status back to Pending.
+* **Approval gate for staff.** Employees can **print, download and e-mail** a quotation only after the administrator
+  approves it (the server enforces this). The administrator can always do all three.
+* **Low-stock alerts.** The moment an item's stock reaches its alert level (or runs out) every administrator, and every
+  employee with Inventory access, gets a bell notification and a message-style pop-up. Each step is announced once; after a
+  restock the next drop alerts again. The server also re-checks on every bell refresh, so no item is missed.
+* **Sales report** (Inventory page, plus a summary on the Dashboard). A sale is a quotation whose status is **Ordered**;
+  Pending, Not Ordered, Sent and Cancelled quotations are excluded. The report shows sales totals, units sold, sales by
+  item and ordered quotations, supports date filters, and can be downloaded as a PDF.
 * Only the administrator can edit a quotation's status. An employee asks for approval; once the admin approves, **Send via
   email** unlocks and asks for the address. The quotation goes out as a PDF attachment. Editing a quotation clears its approval.
 * Archive: deleted employees, clients, items, suppliers, quotations and presets wait in the Archive until restored or deleted for good.

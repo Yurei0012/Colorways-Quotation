@@ -55,6 +55,10 @@
       ? `${inventory.outOfStock.toLocaleString()} item${inventory.outOfStock === 1 ? "" : "s"} need restocking`
       : "No items need restocking";
     $("#inventory-stock-value").textContent = currency.format(inventory.stockValue);
+    const sales = data.sales && data.sales.summary;
+    $("#dashboard-sales-revenue").textContent = sales ? currency.format(sales.thisMonth.revenue) : "—";
+    $("#dashboard-sales-orders").textContent = sales ? sales.thisMonth.orders.toLocaleString() : "—";
+    $("#dashboard-sales-units").textContent = sales ? sales.thisMonth.units.toLocaleString() : "—";
     renderLogs(data.logs);
     renderQuotations(data.quotations);
   }

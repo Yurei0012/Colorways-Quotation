@@ -10,6 +10,7 @@
   const FALLBACK_IMAGE = `${IMAGE_DIR}placeholder.svg`;
   const UNITS = ["pc", "box", "ream", "pack", "roll", "bottle", "set"];
   const ADD_SUPPLIER = "__add_supplier__";
+  const ADD_CATEGORY = "__add_category__";
   const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
   const IMAGE_EDGE = 256;
   const STATUS_LABELS = { in: "In Stock", low: "Low Stock", out: "Out of Stock" };
@@ -64,11 +65,12 @@
   // Both lists come from the server (MySQL). They are filled in by load() at the bottom of this file.
   let items = [];
   let suppliers = [];
+  let savedCategories = [];
   let loaded = false;
 
   const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-  const state = { query: "", supplier: "all", stock: "all", page: 1, size: 10 };
+  const state = { query: "", category: "all", supplier: "all", stock: "all", page: 1, size: 10 };
 
   const statusOf = (item) => (item.stock <= 0 ? "out" : item.stock <= (Number.isFinite(item.threshold) ? item.threshold : LOW_STOCK_LIMIT) ? "low" : "in");
   const peso = (value) => `₱${Number(value).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -100,6 +102,7 @@
 
   const rows = $("#inv-rows");
   const searchBox = $("#inv-search");
+  const categoryFilter = $("#filter-category");
   const supplierFilter = $("#filter-supplier");
   const stockFilter = $("#filter-stock");
   const pageSize = $("#page-size");
@@ -136,6 +139,7 @@
   function matches(item) {
     const q = state.query.trim().toLowerCase();
     if (q && ![item.name, item.brand, item.sku, item.category, item.supplier].some((text) => text.toLowerCase().includes(q))) return false;
+    if (state.category !== "all" && !sameName(item.category, state.category)) return false;
     if (state.supplier !== "all" && !sameName(item.supplier, state.supplier)) return false;
     if (state.stock !== "all" && statusOf(item) !== state.stock) return false;
     return true;
@@ -272,15 +276,43 @@
     );
   }
 
+  function categoryEntries() {
+    const categoryMap = new Map();
+    const add = (value, id = "") => {
+      const name = String(value || "").trim();
+      const key = name.toLowerCase();
+      if (!name) return;
+      const current = categoryMap.get(key);
+      if (!current || (id && !current.id)) categoryMap.set(key, { name, id });
+    };
+
+    savedCategories.forEach((category) => add(category.name, category.id));
+    items.forEach((item) => add(item.category));
+
+    return [...categoryMap.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
+  }
+
   function renderCategories() {
-    const names = [...new Set(items.map((item) => item.category).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-    $("#category-list").innerHTML = names.map((name) => `<option value="${escapeHtml(name)}"></option>`).join("");
+    const categories = categoryEntries();
+
+    fillSelect(categoryFilter, [
+      { value: "all", label: "All categories" },
+      ...categories.map(({ name }) => ({ value: name, label: name })),
+    ], state.category);
+    if (categoryFilter.value !== state.category) state.category = categoryFilter.value;
+
+    const selectedCategory = fields.category.value;
+    fillSelect(fields.category, [
+      { value: "", label: "Select category" },
+      ...categories.map(({ name }) => ({ value: name, label: name })),
+      { value: ADD_CATEGORY, label: "+ Add new category" },
+    ], selectedCategory);
   }
 
   function renderAll() {
     renderStats();
-    renderTable();
     renderCategories();
+    renderTable();
   }
 
   searchBox.addEventListener("input", () => {
@@ -292,6 +324,13 @@
 
   supplierFilter.addEventListener("change", () => {
     state.supplier = supplierFilter.value;
+    state.page = 1;
+    closeReorder();
+    renderTable();
+  });
+
+  categoryFilter.addEventListener("change", () => {
+    state.category = categoryFilter.value;
     state.page = 1;
     closeReorder();
     renderTable();
@@ -495,6 +534,7 @@
   let editingId = null;
   let pendingImage = "";
   let supplierBefore = "";
+  let categoryBefore = "";
   let savingItem = false;
 
   const imagePreview = $("#item-image-preview");
@@ -532,6 +572,7 @@
     itemForm.reset();
     clearItemErrors();
     renderSupplierControls();
+    renderCategories();
     fillSelect(fields.uom, UNITS.map((unit) => ({ value: unit, label: unit })), "pc");
 
     $("#item-title").textContent = item ? "Edit Item" : "Add Item";
@@ -568,6 +609,7 @@
     updateCalculatedPrices();
 
     supplierBefore = fields.supplier.value;
+    categoryBefore = fields.category.value;
     showImage();
     itemDialog.showModal();
     fields.name.focus();
@@ -653,6 +695,17 @@
     fieldError(fields.supplier, "");
   });
 
+  fields.category.addEventListener("change", () => {
+    if (fields.category.value === ADD_CATEGORY) {
+      fields.category.value = categoryBefore;
+      openCategoryDialog("item");
+      showImage();
+      return;
+    }
+    categoryBefore = fields.category.value;
+    fieldError(fields.category, "");
+  });
+
   const parseNumber = (input) => (input.value.trim() === "" ? NaN : Number(input.value));
   const roundedPrice = (value) => Math.round((value + Number.EPSILON) * 100) / 100;
 
@@ -697,6 +750,7 @@
     if (!values.name) flag(fields.name, "Enter the item name.");
     if (!values.sku) flag(fields.sku, "Enter the SKU or item code.");
     else if (items.some((item) => item.id !== editingId && sameName(item.sku, values.sku))) flag(fields.sku, "Another item already uses this SKU.");
+    if (!fields.category.value) flag(fields.category, "Choose a category or add a new one.");
     if (!values.supplier || values.supplier === ADD_SUPPLIER) flag(fields.supplier, "Choose a supplier.");
     if (!Number.isInteger(values.stock) || values.stock < 0) flag(fields.stock, "Enter a whole number, 0 or more.");
     if (!values.uom) flag(fields.uom, "Choose a unit.");
@@ -773,6 +827,125 @@
 
   const suppliersDialog = $("#suppliers-dialog");
   const supplierList = $("#supplier-list");
+  const categoriesDialog = $("#categories-dialog");
+  const categoryDialog = $("#category-dialog");
+  const categoryForm = $("#category-form");
+  const categoryNameInput = $("#category-name");
+  const categoryList = $("#category-list");
+  let categoryDialogOrigin = "manager";
+
+  function renderCategoryList() {
+    const categories = categoryEntries();
+    categoryList.innerHTML = categories.length
+      ? categories.map((category) => {
+          const { name } = category;
+          const used = items.filter((item) => sameName(item.category, name)).length;
+          const disabled = used > 0 || !category.id;
+          const reason = used ? "Still has items" : "Only saved categories can be archived";
+          return `<li class="supplier-row" data-id="${escapeHtml(category.id)}">
+            <span><strong>${escapeHtml(name)}</strong><small>${used} ${used === 1 ? "item" : "items"}</small></span>
+            <button class="text-btn text-btn--delete" type="button" data-category-delete aria-label="Delete ${escapeHtml(name)}"${disabled ? ` disabled title="${reason}"` : ""}>${glyph("trash", 12)} Delete</button>
+          </li>`;
+        }).join("")
+      : `<li class="supplier-empty">No categories yet.</li>`;
+  }
+
+  $("#manage-categories").addEventListener("click", () => {
+    renderCategoryList();
+    categoriesDialog.showModal();
+  });
+
+  $("#category-new").addEventListener("click", () => {
+    categoriesDialog.close();
+    openCategoryDialog();
+  });
+
+  categoryList.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-category-delete]");
+    if (!button || button.disabled) return;
+    const category = savedCategories.find((entry) => entry.id === button.closest("li").dataset.id);
+    if (!category || !window.confirm(`Delete the category “${category.name}”? It will be moved to the Archive.`)) return;
+    try {
+      await api.del(`/inventory/categories/${category.id}`);
+    } catch (error) {
+      reportError(error);
+      return;
+    }
+
+    savedCategories = savedCategories.filter((entry) => entry !== category);
+    if (sameName(state.category, category.name)) state.category = "all";
+    renderCategories();
+    renderCategoryList();
+    renderTable();
+    toast(`${category.name} was moved to the Archive.`);
+  });
+
+  categoryNameInput.addEventListener("input", () => fieldError(categoryNameInput, ""));
+
+  let savingCategory = false;
+  categoryForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (savingCategory) return;
+
+    const name = categoryNameInput.value.trim().replace(/\s+/g, " ");
+    if (!name) {
+      fieldError(categoryNameInput, "Enter the category name.");
+      categoryNameInput.focus();
+      return;
+    }
+
+    const allNames = [...savedCategories.map((category) => category.name), ...items.map((item) => item.category)];
+    if (allNames.some((existing) => sameName(existing, name))) {
+      fieldError(categoryNameInput, "A category with this name already exists.");
+      categoryNameInput.focus();
+      return;
+    }
+
+    savingCategory = true;
+    $("#category-save").disabled = true;
+    try {
+      savedCategories.push((await api.post("/inventory/categories", { name })).category);
+    } catch (error) {
+      fieldError(categoryNameInput, error.message);
+      categoryNameInput.focus();
+      savingCategory = false;
+      $("#category-save").disabled = false;
+      return;
+    }
+
+    savingCategory = false;
+    $("#category-save").disabled = false;
+    categoryForm.reset();
+    fieldError(categoryNameInput, "");
+    categoryDialog.close();
+    const returnToItem = categoryDialogOrigin === "item";
+    categoryDialogOrigin = "manager";
+    renderCategories();
+    renderCategoryList();
+    if (returnToItem) {
+      fields.category.value = name;
+      categoryBefore = name;
+      showImage();
+    } else {
+      categoriesDialog.showModal();
+    }
+    toast(`${name} was added as a category.`);
+  });
+
+  function resetCategoryDialog() {
+    categoryForm.reset();
+    fieldError(categoryNameInput, "");
+  }
+
+  function openCategoryDialog(origin = "manager") {
+    categoryDialogOrigin = origin;
+    resetCategoryDialog();
+    categoryDialog.showModal();
+    categoryNameInput.focus();
+  }
+
+  $("#category-cancel").addEventListener("click", () => categoryDialog.close());
+  categoryDialog.addEventListener("close", resetCategoryDialog);
 
   function renderSupplierList() {
     supplierList.innerHTML = suppliers.length
@@ -875,7 +1048,7 @@
     toast(`${name} was added as a supplier.`);
   });
 
-  [itemDialog, supplierDialog].forEach((dialog) => {
+  [itemDialog, supplierDialog, categoriesDialog, categoryDialog].forEach((dialog) => {
     dialog.addEventListener("click", (event) => {
       if (event.target === dialog) event.stopPropagation();
     });
@@ -890,6 +1063,11 @@
       const [inv, sup] = await Promise.all([api.get("/inventory"), api.get("/suppliers")]);
       items = inv.items.map(normaliseItem);
       suppliers = sup.suppliers;
+    } catch (error) {
+      reportError(error);
+    }
+    try {
+      savedCategories = (await api.get("/inventory/categories")).categories;
     } catch (error) {
       reportError(error);
     }

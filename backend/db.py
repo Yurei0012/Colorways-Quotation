@@ -20,6 +20,13 @@ class IntegrityError(Exception):
     """A UNIQUE / foreign-key rule was broken (same for both engines)."""
 
 
+DEFAULT_INVENTORY_CATEGORIES = (
+    "Paper Products", "Writing Supplies", "School Supplies", "Office Supplies",
+    "Art & Craft Supplies", "Filing & Organization", "Electronics",
+    "Cleaning & Maintenance", "Uncategorized",
+)
+
+
 def now_str():
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
@@ -118,6 +125,12 @@ CREATE TABLE IF NOT EXISTS suppliers (
   name VARCHAR(120) NOT NULL UNIQUE,
   created_at DATETIME NOT NULL
 ){tail};
+CREATE TABLE IF NOT EXISTS inventory_categories (
+  id {pk},
+  name VARCHAR(80) NOT NULL,
+  name_key VARCHAR(160) NOT NULL UNIQUE,
+  created_at DATETIME NOT NULL
+){tail};
 CREATE TABLE IF NOT EXISTS inventory_items (
   id {pk},
   name VARCHAR(160) NOT NULL,
@@ -182,6 +195,7 @@ CREATE TABLE IF NOT EXISTS quotations (
   approval_status VARCHAR(20) NOT NULL DEFAULT 'none',
   approval_by VARCHAR(160) NOT NULL DEFAULT '',
   approval_at DATETIME NULL,
+  approval_requested_by_id INT NULL,
   sent_to VARCHAR(190) NOT NULL DEFAULT '',
   sent_at DATETIME NULL
 ){tail};
@@ -278,6 +292,7 @@ MIGRATIONS = [
     ("quotations", "approval_status", "VARCHAR(20) NOT NULL DEFAULT 'none'"),
     ("quotations", "approval_by", "VARCHAR(160) NOT NULL DEFAULT ''"),
     ("quotations", "approval_at", "DATETIME NULL"),
+    ("quotations", "approval_requested_by_id", "INT NULL"),
     ("quotations", "sent_to", "VARCHAR(190) NOT NULL DEFAULT ''"),
     ("quotations", "sent_at", "DATETIME NULL"),
     ("activity_logs", "category", "VARCHAR(40) NOT NULL DEFAULT 'Other'"),
@@ -374,6 +389,21 @@ def init_db(app):
         if not _has_column(conn, table, column):
             conn.run(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
     conn.commit()
+
+    if not conn.one("SELECT setting_key FROM app_settings WHERE setting_key = %s",
+                    ("default_inventory_categories_seeded",)):
+        for name in DEFAULT_INVENTORY_CATEGORIES:
+            name_key = name.casefold()
+            if not conn.one("SELECT id FROM inventory_categories WHERE name_key = %s", (name_key,)):
+                conn.run(
+                    "INSERT INTO inventory_categories (name, name_key, created_at) VALUES (%s, %s, %s)",
+                    (name, name_key, now_str()),
+                )
+        conn.run(
+            "INSERT INTO app_settings (setting_key, setting_value) VALUES (%s, %s)",
+            ("default_inventory_categories_seeded", "1"),
+        )
+        conn.commit()
 
     if not conn.one("SELECT id FROM users WHERE role = %s", ("admin",)):
         stamp = now_str()

@@ -13,7 +13,7 @@
  */
 require_once __DIR__ . '/env.php';
 
-const COLORWAYS_ASSET_VERSION = '17';
+const COLORWAYS_ASSET_VERSION = '18';
 
 function h($value): string
 {

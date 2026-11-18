@@ -1,6 +1,6 @@
 <?php
 require __DIR__ . '/includes/layout.php';
-page_start(['title' => 'Inventory', 'page' => 'inventory', 'access' => 'inventory', 'crumb' => 'Inventory', 'css' => 'inventory.css', 'js' => 'inventory.js']);
+page_start(['title' => 'Inventory', 'page' => 'inventory', 'access' => 'inventory', 'crumb' => 'Inventory', 'css' => 'inventory.css', 'js' => 'inventory.js,sales.js']);
 ?>
     <main class="content inv" aria-label="Inventory">
       <div class="inv-head">
@@ -59,6 +59,12 @@ page_start(['title' => 'Inventory', 'page' => 'inventory', 'access' => 'inventor
           <input id="inv-search" type="search" placeholder="Search item name, brand or identifier..." aria-label="Search inventory" autocomplete="off">
         </div>
         <div class="select">
+          <select id="filter-category" aria-label="Filter by category">
+            <option value="all">All categories</option>
+          </select>
+          <i data-icon="chevronDown" data-size="14"></i>
+        </div>
+        <div class="select">
           <select id="filter-supplier" aria-label="Filter by supplier"></select>
           <i data-icon="chevronDown" data-size="14"></i>
         </div>
@@ -71,6 +77,7 @@ page_start(['title' => 'Inventory', 'page' => 'inventory', 'access' => 'inventor
           </select>
           <i data-icon="chevronDown" data-size="14"></i>
         </div>
+        <button class="button button--ghost" type="button" id="manage-categories"><span data-glyph="stack"></span> Categories</button>
         <button class="button button--ghost" type="button" id="manage-suppliers"><i data-icon="box" data-size="14"></i> Suppliers</button>
       </div>
 
@@ -117,6 +124,62 @@ page_start(['title' => 'Inventory', 'page' => 'inventory', 'access' => 'inventor
           </div>
         </footer>
       </section>
+
+      <section class="sales-report" id="sales-report" aria-labelledby="sales-title">
+        <div class="sales-report__heading">
+          <div>
+            <h2 id="sales-title">Sales Report</h2>
+            <p>Ordered quotations only; pending, sent, and cancelled quotations are excluded.</p>
+          </div>
+          <button class="button button--ghost" type="button" id="sales-export-pdf">Download PDF</button>
+        </div>
+
+        <form class="sales-filter" id="sales-filter">
+          <label>From <input class="input" id="sales-from" type="date"></label>
+          <label>To <input class="input" id="sales-to" type="date"></label>
+          <button class="button" type="submit">Apply dates</button>
+          <button class="button button--ghost" type="button" id="sales-month">This month</button>
+          <button class="button button--ghost" type="button" id="sales-all">All time</button>
+        </form>
+
+        <div class="sales-summary" aria-live="polite">
+          <article class="sales-summary__card">
+            <span>Sales</span>
+            <strong id="sales-revenue">₱0.00</strong>
+            <small id="sales-range-note">All time</small>
+          </article>
+          <article class="sales-summary__card">
+            <span>Ordered quotations</span>
+            <strong id="sales-orders">0</strong>
+            <small id="sales-units-note">0 units sold</small>
+          </article>
+          <article class="sales-summary__card">
+            <span>This month</span>
+            <strong id="sales-month-revenue">₱0.00</strong>
+            <small id="sales-month-orders">0 ordered quotations</small>
+          </article>
+        </div>
+
+        <section class="sales-table" aria-labelledby="sales-items-count">
+          <h3 id="sales-items-count">Sales by item</h3>
+          <div class="table-wrap">
+            <table class="data">
+              <thead><tr><th>Item</th><th>SKU</th><th>Units sold</th><th class="num">Sales</th></tr></thead>
+              <tbody id="sales-items"><tr><td colspan="4" class="sales-empty">Loading sales…</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="sales-table" aria-labelledby="sales-orders-count">
+          <h3 id="sales-orders-count">Ordered quotations</h3>
+          <div class="table-wrap">
+            <table class="data">
+              <thead><tr><th>Quotation</th><th>Client</th><th>Date</th><th>Status</th><th class="num">Total</th></tr></thead>
+              <tbody id="sales-order-rows"><tr><td colspan="5" class="sales-empty">Loading quotations…</td></tr></tbody>
+            </table>
+          </div>
+        </section>
+      </section>
     </main>
 <?php page_shell_end(); ?>
 
@@ -151,8 +214,12 @@ page_start(['title' => 'Inventory', 'page' => 'inventory', 'access' => 'inventor
             </div>
             <div class="field">
               <label for="f-category">Category <span class="req">*</span></label>
-              <input class="input" id="f-category" type="text" list="category-list" autocomplete="off" maxlength="40" placeholder="e.g. Writing">
-              <datalist id="category-list"></datalist>
+              <div class="select select--field">
+                <select class="input" id="f-category" aria-label="Category">
+                  <option value="">Select category</option>
+                </select>
+                <i data-icon="chevronDown" data-size="14"></i>
+              </div>
               <p class="field__error" hidden></p>
             </div>
             <div class="field">
@@ -353,6 +420,35 @@ page_start(['title' => 'Inventory', 'page' => 'inventory', 'access' => 'inventor
       <button class="button button--ghost" type="button" data-close>Close</button>
       <button class="button" type="button" id="supplier-new"><i data-icon="plus" data-size="14"></i> Add supplier</button>
     </div>
+  </dialog>
+
+  <dialog class="modal" id="categories-dialog" aria-labelledby="categories-title">
+    <div class="modal__body">
+      <h2 id="categories-title">Categories</h2>
+      <p class="modal__lead">Deleting a category moves it to the Archive. A category that still has items can't be deleted.</p>
+      <ul class="supplier-list" id="category-list"></ul>
+    </div>
+    <div class="modal__foot">
+      <button class="button button--ghost" type="button" data-close>Close</button>
+      <button class="button" type="button" id="category-new"><i data-icon="plus" data-size="14"></i> Add category</button>
+    </div>
+  </dialog>
+
+  <dialog class="modal" id="category-dialog" aria-labelledby="category-title">
+    <form id="category-form" novalidate>
+      <div class="modal__body">
+        <h2 id="category-title">Add new category</h2>
+        <div class="field">
+          <label for="category-name">Category name</label>
+          <input class="input" id="category-name" type="text" autocomplete="off" maxlength="80" placeholder="e.g. Specialty Paper">
+          <p class="field__error" hidden></p>
+        </div>
+      </div>
+      <div class="modal__foot">
+        <button class="button button--ghost" type="button" id="category-cancel">Cancel</button>
+        <button class="button" type="submit" id="category-save">Save Category</button>
+      </div>
+    </form>
   </dialog>
 
   <dialog class="modal" id="delete-dialog" aria-labelledby="delete-title">

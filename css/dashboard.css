@@ -38,6 +38,10 @@
 
 .dashboard__sections { display: grid; grid-template-columns: minmax(0, .92fr) minmax(0, 1.08fr); gap: 16px; align-items: start; }
 .dashboard-panel { min-width: 0; overflow: hidden; background: var(--white); border: 1px solid #e3e7ec; border-radius: 9px; }
+.dashboard-sales__metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 16px 18px; }
+.dashboard-sales__metrics > div { display: grid; gap: 5px; min-width: 0; }
+.dashboard-sales__metrics span { color: var(--muted); font-size: 10px; }
+.dashboard-sales__metrics strong { overflow-wrap: anywhere; font-size: 20px; font-weight: 600; }
 .dashboard-panel__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 18px; border-bottom: 1px solid #eceef1; }
 .dashboard-panel__head h2 { font-size: 14px; font-weight: 600; }
 .dashboard-panel__head p { margin-top: 3px; color: var(--muted); font-size: 10px; }
@@ -84,6 +88,7 @@
 :root[data-theme="dark"] .dashboard-table tbody tr { border-color: var(--row-line); }
 :root[data-theme="dark"] .dashboard-table th { color: #c0c6ce; background: #1b1f26; }
 :root[data-theme="dark"] .dashboard-table tbody tr:hover { background: #1c2027; }
+:root[data-theme="dark"] .dashboard-sales__metrics strong { color: var(--ink); }
 
 @media (max-width: 1050px) {
   .dashboard__stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -103,6 +108,8 @@
   .dashboard-stat__value { font-size: 23px; }
   .dashboard-stat p { font-size: 9px; }
   .dashboard-panel__head { padding: 14px; }
+  .dashboard-sales__metrics { gap: 8px; padding: 14px; }
+  .dashboard-sales__metrics strong { font-size: 16px; }
   .dashboard-logs { padding-inline: 14px; }
   .dashboard-log__line { display: block; }
   .dashboard-log time { display: block; margin-top: 3px; }
