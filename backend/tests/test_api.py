@@ -1,5 +1,5 @@
 """API tests. Run:  python tests/test_api.py   (uses an in-memory SQLite database, no MySQL needed)"""
-import os, sys
+import os, sys, tempfile
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from app import create_app
 import security
@@ -132,11 +132,39 @@ s, d = call("put", f"/quotations/{Q['id']}", M, json={**q, "wholesale": True}); 
 check("edit keeps number", d["quotation"]["quotationNo"] == Q["quotationNo"])
 Q = d["quotation"]
 check("new quotations default to Pending", Q["status"] == "Pending" and Q["approval"] == "none")
+s, pending_inventory = call("get", "/inventory", A)
+check("saving and editing a Pending quotation does not deduct stock",
+      s == 200 and {item["id"]: item["stock"] for item in pending_inventory["items"]} == {I1["id"]: 3, I2["id"]: 24})
 check("employee cannot edit status", call("patch", f"/quotations/{Q['id']}/status", M, json={"status": "Sent"})[0] == 403)
 check("employee without inventory access cannot view sales", call("get", "/sales", M)[0] == 403)
 check("sales report excludes pending quotations", call("get", "/sales", A)[1]["summary"]["orders"] == 0)
 check("admin can mark a quotation Ordered",
       call("patch", f"/quotations/{Q['id']}/status", A, json={"status": "Ordered"})[0] == 200)
+s, ordered_inventory = call("get", "/inventory", A)
+ordered_stock = {item["id"]: item["stock"] for item in ordered_inventory["items"]}
+check("marking ordered deducts each inventory quantity",
+      s == 200 and ordered_stock[I1["id"]] == 0 and ordered_stock[I2["id"]] == 22, ordered_stock)
+check("an ordered status cannot deduct stock twice",
+      call("patch", f"/quotations/{Q['id']}/status", A, json={"status": "Ordered"})[0] == 200
+      and {item["id"]: item["stock"] for item in call("get", "/inventory", A)[1]["items"]} == ordered_stock)
+s, insufficient = call("patch", f"/quotations/{Q2['id']}/status", A, json={"status": "Ordered"})
+check("insufficient stock prevents ordering and leaves status unchanged",
+      s == 409 and "Not enough stock" in insufficient.get("error", "")
+      and next(q for q in call("get", "/quotations", A)[1]["quotations"] if q["id"] == Q2["id"])["status"] == "Pending",
+      insufficient)
+status, ordered_dashboard = call("get", "/dashboard", A)
+check("dashboard reflects stock deducted by an ordered quotation",
+      status == 200 and ordered_dashboard["inventory"] == {
+          "items": 2, "inStock": 1, "lowStock": 0, "outOfStock": 1, "stockValue": 1595.0,
+      }, ordered_dashboard.get("inventory"))
+s, edited_order = call("put", f"/quotations/{Q['id']}", M, json={**q, "wholesale": True})
+check("unrelated edits to an Ordered quotation remain allowed without another deduction",
+      s == 200 and edited_order["quotation"]["status"] == "Ordered"
+      and {item["id"]: item["stock"] for item in call("get", "/inventory", A)[1]["items"]} == ordered_stock)
+check("Ordered quotation item quantities cannot change",
+      call("put", f"/quotations/{Q['id']}", M, json={
+          **q, "wholesale": True, "items": [{**q["items"][0], "qty": 4}, q["items"][1]],
+      })[0] == 409)
 s, sales = call("get", "/sales", A)
 check("sales report counts ordered quotations and items",
       s == 200 and sales["summary"]["orders"] == 1 and sales["summary"]["units"] == 5
@@ -149,6 +177,9 @@ check("sales rejects invalid calendar dates", call("get", "/sales?from=2026-02-3
 sales_pdf = c.get("/api/sales/pdf", headers={"Authorization": f"Bearer {A}"})
 check("sales report PDF downloads", sales_pdf.status_code == 200 and sales_pdf.data[:5] == b"%PDF-")
 check("sales report status can be reset", call("patch", f"/quotations/{Q['id']}/status", A, json={"status": "Pending"})[0] == 200)
+s, restored_inventory = call("get", "/inventory", A)
+check("leaving Ordered restores inventory",
+      s == 200 and {item["id"]: item["stock"] for item in restored_inventory["items"]} == {I1["id"]: 3, I2["id"]: 24})
 status, dashboard = call("get", "/dashboard", A)
 check("admin dashboard returns inventory, logs, and quotations", status == 200 and
       {"inventory", "logs", "quotations", "sales"} <= set(dashboard), dashboard)
@@ -168,6 +199,26 @@ check("employee cannot access admin dashboard", call("get", "/dashboard", M)[0] 
 check("admin sets Cancelled", call("patch", f"/quotations/{Q['id']}/status", A, json={"status": "Cancelled"})[0] == 200)
 check("admin sets back to Pending", call("patch", f"/quotations/{Q['id']}/status", A, json={"status": "Pending"})[0] == 200)
 check("bad status rejected", call("patch", f"/quotations/{Q['id']}/status", A, json={"status": "Hacked"})[0] == 400)
+check("Not Ordered status is no longer accepted",
+      call("patch", f"/quotations/{Q['id']}/status", A, json={"status": "Not Ordered"})[0] == 400)
+with tempfile.TemporaryDirectory() as migration_dir:
+    migration_cfg = {
+        "DB_ENGINE": "sqlite", "SQLITE_PATH": os.path.join(migration_dir, "legacy.sqlite"),
+        "SECRET_KEY": "test", "MAIL_ENABLED": False,
+    }
+    migration_app = create_app(migration_cfg)
+    with migration_app.app_context():
+        migration_db = get_db()
+        migration_db.run(
+            "INSERT INTO quotations (quotation_no, status, quote_date, valid_until, saved_at, updated_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
+            ("LEGACY-1", "Not Ordered", "2026-11-20", "2026-12-20", "2026-11-20 00:00:00", "2026-11-20 00:00:00"),
+        )
+        migration_db.commit()
+    migration_app = create_app(migration_cfg)
+    with migration_app.app_context():
+        check("legacy Not Ordered quotation becomes Pending on startup",
+              get_db().one("SELECT status FROM quotations WHERE quotation_no = %s", ("LEGACY-1",))["status"] == "Pending")
 # approval + e-mail
 s, requester_data = call("post", "/employees", A, json={
     "name": "Approval Requester", "email": "requester@x.com", "access": {"quotation": True, "saved": True},
@@ -251,6 +302,10 @@ check("full SQL database backup", r.status_code == 200 and r.mimetype == "applic
 # ---- archive: soft delete / restore / hard delete
 check("delete client needs clients access", call("delete", f"/clients/{C1['id']}", M)[0] == 200)  # Maria was granted clients
 check("deleted client gone", all(x["id"] != C1["id"] for x in call("get", "/clients", A)[1]["clients"]))
+with app.app_context():
+    archived_legacy_db = get_db()
+    archived_legacy_db.run("UPDATE quotations SET status = %s WHERE id = %s", ("Not Ordered", Q["id"]))
+    archived_legacy_db.commit()
 check("delete quotation", call("delete", f"/quotations/{Q['id']}", M)[0] == 200)
 check("delete inventory item", call("delete", f"/inventory/{I1['id']}", A)[0] == 200)
 check("delete unused category moves it to archive", call("delete", f"/inventory/categories/{CATEGORY}", A)[0] == 200)
@@ -271,6 +326,7 @@ check("restored supplier is back", any(x["name"] == "Temp Supplier" for x in cal
 check("restored category is back", any(x["name"] == "Specialty Paper" for x in call("get", "/inventory/categories", A)[1]["categories"]))
 s, d = call("get", "/quotations", A); rq = [x for x in d["quotations"] if x["id"] == Q["id"]][0]
 check("restored quotation keeps items, number and total", len(rq["items"]) == 2 and rq["quotationNo"] == Q["quotationNo"] and rq["total"] == Q["total"] if False else len(rq["items"]) == 2 and rq["quotationNo"] == Q["quotationNo"])
+check("restored legacy quotation status defaults to Pending", rq["status"] == "Pending")
 check("archive empty after restoring", call("get", "/archive", A)[1]["entries"] == [])
 call("delete", f"/clients/{C1['id']}", A)
 aid = call("get", "/archive", A)[1]["entries"][0]["id"]

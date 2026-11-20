@@ -67,6 +67,7 @@
   let suppliers = [];
   let savedCategories = [];
   let loaded = false;
+  let loading = false;
 
   const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
@@ -1059,24 +1060,34 @@
   });
 
   async function load() {
+    if (loading) return;
+    loading = true;
     try {
-      const [inv, sup] = await Promise.all([api.get("/inventory"), api.get("/suppliers")]);
-      items = inv.items.map(normaliseItem);
-      suppliers = sup.suppliers;
-    } catch (error) {
-      reportError(error);
+      try {
+        const [inv, sup] = await Promise.all([api.get("/inventory"), api.get("/suppliers")]);
+        items = inv.items.map(normaliseItem);
+        suppliers = sup.suppliers;
+      } catch (error) {
+        reportError(error);
+      }
+      try {
+        savedCategories = (await api.get("/inventory/categories")).categories;
+      } catch (error) {
+        reportError(error);
+      }
+      loaded = true;
+      renderSupplierControls();
+      renderAll();
+    } finally {
+      loading = false;
     }
-    try {
-      savedCategories = (await api.get("/inventory/categories")).categories;
-    } catch (error) {
-      reportError(error);
-    }
-    loaded = true;
-    renderSupplierControls();
-    renderAll();
   }
 
   renderSupplierControls();
   renderAll();
   load();
+  window.addEventListener("focus", load);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) load();
+  });
 })();

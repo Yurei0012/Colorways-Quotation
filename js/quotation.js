@@ -334,7 +334,7 @@
       savedDate: editingQuotation?.savedDate || now.toISOString(),
       createdAt: editingQuotation?.createdAt || now.toISOString(),
       createdBy: editingQuotation?.createdBy || window.ColorwaysAuth.session()?.name || window.ColorwaysAuth.session()?.email || "Workspace user",
-      status: editingQuotation?.status || "Not Ordered",
+      status: editingQuotation?.status || "Pending",
       wholesale: wholesaleToggle.checked,
       total: cartTotal(),
       items: cart.map((line) => {

@@ -10,7 +10,7 @@
     const session = window.ColorwaysAuth && window.ColorwaysAuth.session();
     return Boolean(session && (session.role === "admin" || session.access?.quotation));
   };
-  const STATUSES = ["Pending", "Not Ordered", "Ordered", "Sent", "Cancelled"];
+  const STATUSES = ["Pending", "Ordered", "Sent", "Cancelled"];
   let footer = null; // PDF footer chosen in Settings
   let loaded = false;
 
@@ -20,7 +20,7 @@
       ...quotation,
       id: String(quotation.id || `quotation-${index + 1}`),
       company: String(quotation.company || "—"),
-      status: STATUSES.includes(quotation.status) ? quotation.status : "Not Ordered",
+      status: STATUSES.includes(quotation.status) ? quotation.status : "Pending",
       total: Number(quotation.total) || 0,
       items: Array.isArray(quotation.items) ? quotation.items.filter((item) => item && typeof item === "object") : [],
       pdfPageCount: 0,

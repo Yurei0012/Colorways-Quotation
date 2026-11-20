@@ -180,6 +180,13 @@ def update(qid):
             db.all("SELECT item_id, unit_price FROM quotation_items WHERE quotation_id = %s", (qid,)) if i["item_id"]}
     lines = _lines(db, data, prev)
     total = sum((l["amount"] for l in lines), Decimal(0))
+    if row["status"] == "Ordered":
+        updated_quantities = {}
+        for line in lines:
+            if line["item_id"] is not None:
+                updated_quantities[line["item_id"]] = updated_quantities.get(line["item_id"], 0) + line["qty"]
+        if _inventory_quantities(db, qid) != updated_quantities:
+            fail("Change this quotation from Ordered before changing its inventory items or quantities.", 409)
     same = lambda a, b: (a or "").strip() == (b or "").strip()
     contact = row["contact"] if (same(client["name"], row["client"]) and same(client["company"], row["company"])
                                  and same(client["designation"], row["designation"])) else \
@@ -207,6 +214,51 @@ def _existing(db, qid):
     return row
 
 
+def _inventory_quantities(db, qid):
+    rows = db.all(
+        "SELECT item_id, SUM(qty) AS qty FROM quotation_items "
+        "WHERE quotation_id = %s AND item_id IS NOT NULL GROUP BY item_id",
+        (qid,),
+    )
+    return {int(row["item_id"]): int(row["qty"]) for row in rows}
+
+
+def _change_status(db, row, status):
+    previous = row["status"]
+    if previous == status:
+        return
+    changed = db.run(
+        "UPDATE quotations SET status = %s, updated_at = %s WHERE id = %s AND status = %s",
+        (status, now_str(), row["id"], previous),
+    )
+    if not changed:
+        fail("This quotation's status changed. Refresh and try again.", 409)
+    if previous == "Ordered" or status == "Ordered":
+        direction = -1 if status == "Ordered" else 1
+        for item_id, quantity in sorted(_inventory_quantities(db, row["id"]).items()):
+            item = db.one("SELECT name, stock FROM inventory_items WHERE id = %s", (item_id,))
+            if not item:
+                fail("An inventory item in this quotation no longer exists.", 409)
+            if direction < 0:
+                changed = db.run(
+                    "UPDATE inventory_items SET stock = stock - %s, updated_at = %s "
+                    "WHERE id = %s AND stock >= %s",
+                    (quantity, now_str(), item_id, quantity),
+                )
+                if not changed:
+                    current = db.one("SELECT stock FROM inventory_items WHERE id = %s", (item_id,))
+                    available = int(current["stock"]) if current else 0
+                    fail(
+                        f"Not enough stock for {item['name']}. Required: {quantity}; available: {available}.",
+                        409,
+                    )
+            else:
+                db.run(
+                    "UPDATE inventory_items SET stock = stock + %s, updated_at = %s WHERE id = %s",
+                    (quantity, now_str(), item_id),
+                )
+
+
 @bp.patch("/quotations/<qid>/status")
 @require(admin=True)
 def set_status(qid):
@@ -214,7 +266,7 @@ def set_status(qid):
     row, status = _existing(db, qid), s(body(), "status")
     if status not in STATUSES:
         fail("Choose a valid status.")
-    db.run("UPDATE quotations SET status = %s, updated_at = %s WHERE id = %s", (status, now_str(), row["id"]))
+    _change_status(db, row, status)
     log("Updated Quotation Status", "Quotations", f"QT-{row['quotation_no']} ({row['company']}): {row['status']} → {status}.")
     notify("quotation", f"QT-{row['quotation_no']} status updated", f"{actor_name()} changed its status to {status}.",
            "savedquotations.php")
@@ -306,8 +358,9 @@ def send(qid):
         send_mail(to, subject, text, html, [(f"Quotation-QT-{q['quotationNo']}.pdf", pdf, "application/pdf")])
     except MailError as exc:
         fail(str(exc), 502)
-    db.run("UPDATE quotations SET sent_to = %s, sent_at = %s, status = %s, updated_at = %s WHERE id = %s",
-           (to, now_str(), "Sent", now_str(), row["id"]))
+    _change_status(db, row, "Sent")
+    db.run("UPDATE quotations SET sent_to = %s, sent_at = %s, updated_at = %s WHERE id = %s",
+           (to, now_str(), now_str(), row["id"]))
     log("Quotation Emailed", "Quotations",
         f"{actor_name()} e-mailed QT-{q['quotationNo']} to {to}.\nSent to: {q['client']} ({q['company']}) <{to}>\nSubject: {subject}\n"
         + (f"Message: {note}\n" if note else "") + f"Attachment: Quotation-QT-{q['quotationNo']}.pdf\nProposals sent:\n{items_text(q['items'])}\nTotal: ₱{q['total']:,.2f}"
@@ -363,6 +416,8 @@ def delete(qid):
 
 def restore(db, p):
     q, items = p["quotation"], p["items"]
+    if q.get("status") == "Not Ordered":
+        q = {**q, "status": "Pending"}
     if db.one("SELECT id FROM quotations WHERE quotation_no = %s", (q["quotation_no"],)):
         raise IntegrityError("number in use")
     new_id = insert_row(db, "quotations", q, ["id", "quotation_no", "client_id", "client", "company", "contact", "address", "mobile",

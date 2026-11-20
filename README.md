@@ -63,8 +63,10 @@ detailed, filterable/sortable activity log.
   employee with Inventory access, gets a bell notification and a message-style pop-up. Each step is announced once; after a
   restock the next drop alerts again. The server also re-checks on every bell refresh, so no item is missed.
 * **Sales report** (Inventory page, plus a summary on the Dashboard). A sale is a quotation whose status is **Ordered**;
-  Pending, Not Ordered, Sent and Cancelled quotations are excluded. The report shows sales totals, units sold, sales by
-  item and ordered quotations, supports date filters, and can be downloaded as a PDF.
+  Pending, Sent and Cancelled quotations are excluded. The report shows sales totals, units sold, sales by
+  item and ordered quotations, supports date filters, and can be downloaded as a PDF. Marking a quotation Ordered
+  deducts its linked item quantities from inventory; it is rejected if stock is insufficient. Changing it away from
+  Ordered restores those quantities, and the Inventory page and Dashboard show the updated stock.
 * Only the administrator can edit a quotation's status. An employee asks for approval; once the admin approves, **Send via
   email** unlocks and asks for the address. The quotation goes out as a PDF attachment. Editing a quotation clears its approval.
 * Archive: deleted employees, clients, items, suppliers, quotations and presets wait in the Archive until restored or deleted for good.

@@ -388,6 +388,7 @@ def init_db(app):
     for table, column, ddl in MIGRATIONS:
         if not _has_column(conn, table, column):
             conn.run(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+    conn.run("UPDATE quotations SET status = %s WHERE status = %s", ("Pending", "Not Ordered"))
     conn.commit()
 
     if not conn.one("SELECT setting_key FROM app_settings WHERE setting_key = %s",

@@ -19,7 +19,7 @@ from db import get_db, iso, now_str
 ACCESS_KEYS = ["quotation", "inventory", "saved", "clients", "settings"]
 EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 RESTRICTED_MESSAGE = "Your account is restricted to all access. Please contact an administrator."
-STATUSES = ["Pending", "Not Ordered", "Ordered", "Sent", "Cancelled"]
+STATUSES = ["Pending", "Ordered", "Sent", "Cancelled"]
 
 # Activity -> the group it appears under in the Log page's filter.
 CATEGORIES = {

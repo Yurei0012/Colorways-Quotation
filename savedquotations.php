@@ -120,7 +120,6 @@ page_start(['title' => 'Saved Quotations', 'page' => 'saved', 'access' => 'saved
         <label class="field saved-dialog-field" for="status-value">Status</label>
         <select class="input" id="status-value">
           <option>Pending</option>
-          <option>Not Ordered</option>
           <option>Ordered</option>
           <option>Sent</option>
           <option>Cancelled</option>

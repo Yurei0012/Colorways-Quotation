@@ -833,6 +833,7 @@ textarea, select { font: inherit; color: inherit; }
 :root[data-theme="dark"] .sidebar { background: #171a20; border-right-color: #272c34; }
 :root[data-theme="dark"] .sidebar:hover,
 :root[data-theme="dark"] .sidebar:has(:focus-visible) { box-shadow: 10px 0 28px rgba(0, 0, 0, 0.55); }
+:root[data-theme="dark"] .sidebar .logo__img { content: url("../Images/colorwaysLogo-dark.png"); }
 :root[data-theme="dark"] .nav-item { color: #9aa2ad; }
 :root[data-theme="dark"] .nav-item:hover { color: var(--ink); background: #232832; }
 :root[data-theme="dark"] .nav-item.is-active { color: #ff7a86; background: rgba(208, 58, 70, 0.18); }
