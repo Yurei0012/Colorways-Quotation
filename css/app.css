@@ -1036,3 +1036,15 @@ body.app .sidebar:has(:focus-visible) { box-shadow: none; }
 .access-inline { padding: 4px; border: 1px solid var(--border); border-radius: 8px; }
 .access-menu--inline .access-menu__hint { margin-top: 8px; }
 :root[data-theme="dark"] .access-inline { background: #12151a; }
+
+/* ---------- Confirmation pop-up ---------- */
+.confirm-dialog { width: min(400px, calc(100vw - 32px)); text-align: center; }
+.confirm-dialog__body { display: grid; justify-items: center; gap: 4px; padding: 28px 28px 8px; }
+.confirm-dialog__icon { display: grid; width: 48px; height: 48px; margin-bottom: 8px; place-items: center; color: var(--blue); background: var(--tint); border-radius: 50%; }
+.confirm-dialog__icon.is-danger { color: var(--red); background: rgba(208, 58, 70, 0.12); }
+.confirm-dialog .modal__lead { font-size: 13px; }
+.confirm-dialog .modal__foot { justify-content: center; padding: 18px 28px 24px; }
+.confirm-dialog .modal__foot .button { min-width: 112px; }
+.button--danger { color: #fff; background: var(--red); border-color: var(--red); }
+.button--danger:hover { background: var(--red-dark); border-color: var(--red-dark); }
+:root[data-theme="dark"] .confirm-dialog { color: var(--ink); }

@@ -40,6 +40,7 @@ page_start(['title' => 'Quotation', 'page' => 'quotation', 'access' => 'quotatio
 
         <aside class="quote-panel" aria-labelledby="quote-panel-heading">
           <header class="quote-panel__head">
+            <button class="button button--ghost quote-back" id="enlarge-back" type="button"><i data-icon="back" data-size="15"></i> Back</button>
             <div><p class="quote-eyebrow">CURRENT TRANSACTION</p><h2 id="quote-panel-heading">Quotation details</h2></div>
             <button class="icon-button" id="reset-quote" type="button" aria-label="Start a new quotation" title="Start a new quotation"><i data-icon="undo" data-size="17"></i></button>
           </header>

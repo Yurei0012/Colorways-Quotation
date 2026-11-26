@@ -1,3 +1,4 @@
+import re
 from decimal import Decimal, ROUND_HALF_UP
 
 from flask import Blueprint, jsonify
@@ -45,6 +46,12 @@ def list_items():
     rows = get_db().all(SELECT + " ORDER BY i.sort_order, i.id")
     full = _can_full()
     return jsonify(items=[serialize(r, full) for r in rows])
+
+
+@bp.get("/inventory/next-sku")
+@require("inventory")
+def preview_next_sku():
+    return jsonify(sku=next_sku(get_db()))
 
 
 @bp.get("/suppliers")
@@ -153,10 +160,26 @@ def _price(supplier_price, markup):
     return (supplier_price * (1 + markup / Decimal(100))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
+def next_sku(db):
+    """Next automatic item code: INV-001, INV-002, ... (archived items still count, so a restore never clashes)."""
+    codes = [r["sku"] for r in db.all("SELECT sku FROM inventory_items")]
+    codes += [r["subtitle"] for r in db.all("SELECT subtitle FROM archive WHERE entity_type = %s", ("inventory",))]
+    highest = 0
+    for code in codes:
+        match = re.fullmatch(r"INV-(\d+)", str(code or "").strip(), re.IGNORECASE)
+        if match:
+            highest = max(highest, int(match.group(1)))
+    return f"INV-{highest + 1:03d}"
+
+
 def _clean(db, data, exclude_id=None):
+    sku = s(data, "sku", 60)
+    if not sku:  # item codes are automatic: new items get the next code, edits keep the one they have
+        existing = db.one("SELECT sku FROM inventory_items WHERE id = %s", (exclude_id,)) if exclude_id else None
+        sku = existing["sku"] if existing else next_sku(db)
     v = {
         "name": s(data, "name", 160, True, "the item name"), "brand": s(data, "brand", 120),
-        "sku": s(data, "sku", 60, True, "the SKU or item code"),
+        "sku": sku,
         "category": s(data, "category", 80) or "Uncategorized", "uom": s(data, "uom", 30, True, "a unit"),
         "supplier": " ".join(s(data, "supplier", 120).split()),
         "supplier_link": s(data, "supplierLink", 500), "notes": s(data, "notes", 500),
@@ -172,7 +195,10 @@ def _clean(db, data, exclude_id=None):
     v["supplier_price"] = sp
     for key, label in (("retail", "Retail"), ("wholesale", "Wholesale"), ("special", "Special")):
         markup = to_money(data.get(f"{key}Markup"), f"{label} markup", 10000)
-        v[f"{key}_markup"], v[f"{key}_price"] = markup, _price(sp, markup)
+        price = _price(sp, markup)
+        if data.get(f"{key}PriceManual"):  # a selling price typed in by hand wins over the markup calculation
+            price = to_money(data.get(f"{key}Price"), f"{label} price")
+        v[f"{key}_markup"], v[f"{key}_price"] = markup, price
     image = data.get("image")
     v["image"] = image if isinstance(image, str) and len(image) < 2_000_000 else ""
     return v

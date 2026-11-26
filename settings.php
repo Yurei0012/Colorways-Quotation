@@ -153,6 +153,26 @@ page_start(['title' => 'Settings', 'page' => 'settings', 'access' => 'settings',
     </main>
 <?php page_shell_end(); ?>
 
+  <!-- Confirmation code for personal-detail changes -->
+  <dialog class="modal" id="profile-code-dialog" aria-labelledby="profile-code-title">
+    <form id="profile-code-form" novalidate>
+      <div class="modal__body">
+        <h2 id="profile-code-title">Confirm your changes</h2>
+        <p class="modal__lead" id="profile-code-lead">Enter the 6-digit confirmation code we e-mailed you.</p>
+        <div class="field">
+          <label for="profile-code">Confirmation code</label>
+          <input class="input" id="profile-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" aria-describedby="profile-code-error">
+          <p class="field__error" id="profile-code-error" hidden></p>
+        </div>
+        <button class="text-btn" type="button" id="profile-code-resend">Send a new code</button>
+      </div>
+      <div class="modal__foot">
+        <button class="button button--ghost" type="button" data-close>Cancel</button>
+        <button class="button" type="submit" id="profile-code-submit">Confirm &amp; save</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- Footer editor (administrator only) -->
   <dialog class="modal" id="footer-dialog" data-admin-only aria-labelledby="footer-dialog-title">
     <form id="footer-form" novalidate>

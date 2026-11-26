@@ -5,7 +5,7 @@
   const app = window.Colorways;
   if (!app) return;
 
-  const { $, escapeHtml, toast, api, reportError } = app;
+  const { $, escapeHtml, toast, api, reportError, confirm: askConfirm } = app;
   const text = (value) => String(value ?? "").trim();
   const esc = (value) => escapeHtml(text(value));
   const money = (value) => `₱${Number(value || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -292,9 +292,9 @@
     toast("Selected quotation items removed.");
   }
 
-  function resetTransaction() {
+  async function resetTransaction() {
     const hasChanges = cart.length > 0 || savedQuotationId;
-    if (hasChanges && !window.confirm("Start a new quotation? The current transaction will be cleared.")) return;
+    if (hasChanges && !await askConfirm({ title: "Start a new quotation?", message: "The current transaction will be cleared.", confirmText: "Start new", danger: true })) return;
     cart = [];
     selectedProductIds.clear();
     selectedCartIds.clear();
@@ -379,9 +379,10 @@
       savedQuotation = quotation;
       savedQuotationId = quotation.id;
       clearDraft();
-      editingQuotation = null;
+      // Stay in edit mode on the saved record so items, presets and pricing remain usable after saving.
+      editingQuotation = quotation;
       $("#save-note").textContent = `QT-${quotation.quotationNo} ${wasEditing ? "updated" : "saved"}. Open Saved Quotations to view it.`;
-      $("#save-quote").innerHTML = `<i data-icon="check" data-size="15"></i> Quotation ${wasEditing ? "updated" : "saved"}`;
+      $("#save-quote").innerHTML = `<i data-icon="check" data-size="15"></i> Save changes`;
       selectedProductIds.clear();
       render();
       toast(`Quotation QT-${quotation.quotationNo} ${wasEditing ? "updated" : "saved"}.`);
@@ -536,7 +537,7 @@
     }
   }
 
-  function onPresetClick(event) {
+  async function onPresetClick(event) {
     const button = event.target.closest("[data-preset-action]");
     if (button) {
       const preset = presets.find((entry) => entry.id === button.dataset.id);
@@ -544,7 +545,7 @@
       if (button.dataset.presetAction === "apply") applyPreset(preset);
       if (button.dataset.presetAction === "edit") editPreset(preset);
       if (button.dataset.presetAction === "delete") {
-        if (!window.confirm(`Delete the “${preset.name}” preset? It will be moved to the Archive.`)) return;
+        if (!await askConfirm({ title: "Delete preset?", message: `Delete the “${preset.name}” preset? It will be moved to the Archive.`, confirmText: "Delete", danger: true })) return;
         api.del(`/presets/${preset.id}`).then(() => {
           presets = presets.filter((entry) => entry.id !== preset.id);
           renderPresets();
@@ -708,6 +709,7 @@
   }
 
   enlargeButton.addEventListener("click", () => setEnlarged(!quotePanel.classList.contains("is-enlarged")));
+  $("#enlarge-back").addEventListener("click", () => setEnlarged(false));
   document.addEventListener("keydown", (event) => { if (event.key === "Escape" && quotePanel.classList.contains("is-enlarged") && !document.querySelector("dialog[open]")) setEnlarged(false); });
   document.addEventListener("click", (event) => { if (event.target.matches("body.quote-enlarged") ) setEnlarged(false); });
 

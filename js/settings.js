@@ -4,7 +4,7 @@
 
   const app = window.Colorways;
   if (!app) return; // app.js bailed out because nobody is signed in
-  const { $, $$, api, reportError, toast, fieldError, isAdmin } = app;
+  const { $, $$, api, reportError, toast, fieldError, isAdmin, confirm: askConfirm } = app;
   const auth = window.ColorwaysAuth;
   const theme = window.ColorwaysTheme;
 
@@ -84,14 +84,78 @@
       return;
     }
 
+    // Changing personal details needs a confirmation code, e-mailed to the address on the account now.
+    pendingProfile = { name, email, emailChanged };
+    if (await sendProfileCode()) openCodeDialog();
+  });
+
+  /* ---------- Confirmation code for personal details ---------- */
+
+  const codeDialog = $("#profile-code-dialog");
+  const codeForm = $("#profile-code-form");
+  const codeInput = $("#profile-code");
+  let pendingProfile = null;
+
+  async function sendProfileCode() {
     try {
-      await auth.updateProfile({ name, email });
+      const result = await api.post("/profile/send-code", {});
+      toast(result.delivery === "email" ? `A confirmation code was sent to ${result.sentTo}.` : "Confirmation code created. Check the Flask window (e-mail is switched off).", 5000);
+      $("#profile-code-lead").textContent = `Enter the 6-digit code we sent to ${result.sentTo}. It expires in 10 minutes.`;
+      return true;
     } catch (error) {
-      if (error.status === 409) fieldError(emailInput, error.message);
-      else reportError(error);
+      reportError(error);
+      return false;
+    }
+  }
+
+  function openCodeDialog() {
+    codeInput.value = "";
+    fieldError(codeInput, "");
+    codeDialog.showModal();
+    codeInput.focus();
+  }
+
+  codeInput.addEventListener("input", () => {
+    codeInput.value = codeInput.value.replace(/\D/g, "").slice(0, 6);
+    fieldError(codeInput, "");
+  });
+
+  $("#profile-code-resend").addEventListener("click", async () => {
+    if (await sendProfileCode()) { codeInput.value = ""; codeInput.focus(); }
+  });
+
+  codeForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!pendingProfile) return;
+    const code = codeInput.value.trim();
+    if (code.length !== 6) {
+      fieldError(codeInput, "Enter the 6-digit code.");
+      codeInput.focus();
       return;
     }
+    const { name, email, emailChanged } = pendingProfile;
+    const submit = $("#profile-code-submit");
+    submit.disabled = true;
+    try {
+      await auth.updateProfile({ name, email, code });
+    } catch (error) {
+      if (error.status === 409) {
+        codeDialog.close();
+        fieldError(emailInput, error.message);
+        emailInput.focus();
+      } else if (error.status === 400) {
+        fieldError(codeInput, error.message);
+        codeInput.focus();
+      } else {
+        reportError(error);
+      }
+      return;
+    } finally {
+      submit.disabled = false;
+    }
 
+    pendingProfile = null;
+    codeDialog.close();
     $$("[data-user-email]").forEach((el) => { el.textContent = email; });
     $$("[data-user-initial]").forEach((el) => { el.textContent = email.charAt(0).toUpperCase(); });
     toast(emailChanged ? `Saved. Sign in with ${email} from now on.` : "Personal details saved.", emailChanged ? 5000 : 2600);
@@ -141,9 +205,11 @@
 
   const backupButton = $("#download-backup");
   if (backupButton) backupButton.addEventListener("click", async () => {
-    if (!window.confirm(
-      "Create a full database backup? This may take a moment, but users can continue working. The SQL file contains all database records; store it securely."
-    )) return;
+    if (!await askConfirm({
+      title: "Create a database backup?",
+      message: "This may take a moment, but users can continue working. The SQL file contains all database records; store it securely.",
+      confirmText: "Create backup",
+    })) return;
 
     backupButton.disabled = true;
     try {

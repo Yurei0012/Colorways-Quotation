@@ -273,17 +273,6 @@ def set_status(qid):
     return jsonify(ok=True, status=status)
 
 
-@bp.post("/quotations/<qid>/revision")
-@require("saved", "quotation")
-def revision(qid):
-    db = get_db()
-    row, note = _existing(db, qid), s(body(), "note", 500, True, "what needs to change")
-    db.run("UPDATE quotations SET revision_request = %s, updated_at = %s WHERE id = %s", (note, now_str(), row["id"]))
-    log("Requested Quotation Revision", "Quotations", f"QT-{row['quotation_no']} ({row['company']}).\nRequested change: {note}")
-    notify("revision", f"Revision requested for QT-{row['quotation_no']}", f"{actor_name()}: {note}", "savedquotations.php")
-    return jsonify(ok=True)
-
-
 # ---------------------------------------------------------------- approval + e-mail
 
 @bp.post("/quotations/<qid>/request-approval")

@@ -137,6 +137,45 @@ def reset_password():
 
 # ---------------------------------------------------------------- own profile / password
 
+@bp.post("/profile/send-code")
+@require()
+def send_profile_code():
+    """E-mails a 6-digit confirmation code to the address currently on the account."""
+    me_row, db = current_user(), get_db()
+    key = ("profile-code", me_row["id"])
+    throttle_check(key)
+    throttle_fail(key)  # every request counts toward the limit
+    code = f"{secrets.randbelow(10 ** 6):06d}"
+    expires = (datetime.now(timezone.utc) + timedelta(minutes=CODE_MINUTES)).strftime("%Y-%m-%d %H:%M:%S")
+    db.run("UPDATE profile_codes SET used = 1 WHERE user_id = %s", (me_row["id"],))
+    db.run("INSERT INTO profile_codes (user_id, code_hash, expires_at, created_at) VALUES (%s, %s, %s, %s)",
+           (me_row["id"], _code_hash(me_row["id"], code), expires, now_str()))
+    text = (f"Your confirmation code for changing your personal details is {code}. It expires in {CODE_MINUTES} minutes.\n"
+            "If you didn't ask for this, someone may be using your account. Change your password.")
+    html = (f"<p>Your Colorways confirmation code for changing your personal details is</p>"
+            f"<p style='font-size:28px;letter-spacing:4px'><b>{code}</b></p>"
+            f"<p>It expires in {CODE_MINUTES} minutes. If you didn't ask for this, someone may be using your account. Change your password.</p>")
+    delivery = "email" if current_app.config["MAIL_ENABLED"] else "console"
+    try:
+        delivery = "email" if send_mail(me_row["email"], "Your Colorways confirmation code", text, html) == "sent" else "console"
+    except MailError as exc:
+        print(f"[Colorways] Could not e-mail the confirmation code ({exc}). The code is {code}", flush=True)
+        delivery = "console"
+    return jsonify(ok=True, delivery=delivery, sentTo=me_row["email"])
+
+
+def _check_profile_code(db, user_id, code):
+    bad = "That confirmation code is wrong or has expired. Request a new one."
+    row = db.one("SELECT * FROM profile_codes WHERE user_id = %s AND used = 0 ORDER BY id DESC", (user_id,))
+    if not row or str(row["expires_at"])[:19] < now_str() or row["attempts"] >= 5:
+        fail(bad, 400)
+    if row["code_hash"] != _code_hash(user_id, code):
+        db.run("UPDATE profile_codes SET attempts = attempts + 1 WHERE id = %s", (row["id"],))
+        db.commit()  # keep the attempt count even though this request ends in an error
+        fail(bad, 400)
+    db.run("UPDATE profile_codes SET used = 1 WHERE id = %s", (row["id"],))
+
+
 @bp.put("/profile")
 @require()
 def update_profile():
@@ -149,6 +188,12 @@ def update_profile():
                    (me_row["id"], email.lower(), email.lower()))
     if clash:
         fail("That email is already used by another account.", 409)
+    if name != me_row["name"] or email.lower() != me_row["email"].lower():
+        # Changing personal details needs the code that was e-mailed to the current address.
+        code = s(data, "code")
+        if not code:
+            fail("Enter the confirmation code we e-mailed you.", 400, codeRequired=True)
+        _check_profile_code(db, me_row["id"], code)
     # An employee signs in with their email, so the account name follows it. The admin keeps "Admin".
     account = me_row["account"] if me_row["role"] == "admin" else email
     db.run("UPDATE users SET name = %s, email = %s, account = %s, updated_at = %s WHERE id = %s",

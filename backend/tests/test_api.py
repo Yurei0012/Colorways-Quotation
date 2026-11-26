@@ -261,7 +261,6 @@ r = c.get(f"/api/quotations/{Q['id']}/pdf", headers={"Authorization": f"Bearer {
 r = c.post("/api/quotations/pdf", headers={"Authorization": f"Bearer {M}"}, json=q); check("download PDF of an unsaved quotation", r.status_code == 200 and r.data[:5] == b"%PDF-")
 check("draft PDF needs items", c.post("/api/quotations/pdf", headers={"Authorization": f"Bearer {M}"}, json={**q, "items": []}).status_code == 400)
 check("PDF logo keeps its transparent background", b"/SMask" in r.data)
-check("revision request", call("post", f"/quotations/{Q['id']}/revision", M, json={"note": "change qty"})[0] == 200)
 s, d = call("get", "/clients", A); c1 = [x for x in d["clients"] if x["id"] == C1["id"]][0]
 check("client quotation count + purchased computed", c1["quotations"] == 2 and c1["purchased"], c1)
 s, d = call("post", "/presets", M, json={"name": "Monthly", "items": [{"itemId": I1["id"], "qty": 2}]}); check("create preset", s == 201); P = d["preset"]
@@ -269,7 +268,17 @@ check("update preset", call("put", f"/presets/{P['id']}", M, json={"name": "Mont
 
 # ---- profile / password / footer / logs / backup
 check("profile email clash", call("put", "/profile", M, json={"name": "M", "email": "imabnome@gmail.com"})[0] == 409)
-check("profile update", call("put", "/profile", M, json={"name": "Maria S", "email": "maria.s@x.com"})[0] == 200)
+check("profile update needs a code", call("put", "/profile", M, json={"name": "Maria S", "email": "maria.s@x.com"})[0] == 400)
+check("profile code is e-mailed", call("post", "/profile/send-code", M)[0] == 200)
+check("profile update wrong code", call("put", "/profile", M, json={"name": "Maria S", "email": "maria.s@x.com", "code": "000000"})[0] == 400)
+with app.app_context():
+    from db import get_db
+    from routes.auth import _code_hash
+    _uid = get_db().one("SELECT id FROM users WHERE email = %s", ("maria@x.com",))["id"]
+    get_db().run("UPDATE profile_codes SET code_hash = %s WHERE user_id = %s AND used = 0", (_code_hash(_uid, "123456"), _uid))
+    get_db().commit()
+check("profile update", call("put", "/profile", M, json={"name": "Maria S", "email": "maria.s@x.com", "code": "123456"})[0] == 200)
+check("profile code is single-use", call("put", "/profile", M, json={"name": "Maria T", "email": "maria.s@x.com", "code": "123456"})[0] == 400)
 check("employee can sign in with new email", call("post", "/auth/login", json={"account": "maria.s@x.com", "password": "password1"})[0] == 200)
 check("wrong current password", call("post", "/profile/password", M, json={"current": "bad", "password": "newpassword1"})[0] == 400)
 s, d = call("post", "/profile/password", M, json={"current": "password1", "password": "newpassword1"}); check("change password", s == 200)

@@ -83,6 +83,38 @@
     setTimeout(() => el.remove(), ms);
   }
 
+
+  /* ---------- Confirmation pop-up (replaces the browser's default confirm box) ---------- */
+
+  // confirmDialog({ title, message, confirmText, cancelText, danger }) -> Promise<boolean>
+  function confirmDialog(options = {}) {
+    const opts = typeof options === "string" ? { message: options } : options;
+    return new Promise((resolve) => {
+      const dialog = document.createElement("dialog");
+      dialog.className = "modal confirm-dialog";
+      dialog.setAttribute("aria-labelledby", "confirm-dialog-title");
+      dialog.innerHTML = `
+        <div class="modal__body confirm-dialog__body">
+          <span class="confirm-dialog__icon${opts.danger ? " is-danger" : ""}" aria-hidden="true">${icon(opts.danger ? "trash" : "shield", 22)}</span>
+          <h2 id="confirm-dialog-title">${escapeHtml(opts.title || "Please confirm")}</h2>
+          <p class="modal__lead">${escapeHtml(opts.message || "Are you sure you want to continue?")}</p>
+        </div>
+        <div class="modal__foot">
+          <button class="button button--ghost" type="button" data-confirm-cancel>${escapeHtml(opts.cancelText || "Cancel")}</button>
+          <button class="button${opts.danger ? " button--danger" : ""}" type="button" data-confirm-ok>${escapeHtml(opts.confirmText || "Confirm")}</button>
+        </div>`;
+      let answer = false;
+      dialog.addEventListener("click", (event) => {
+        if (event.target.closest("[data-confirm-ok]")) { answer = true; dialog.close(); }
+        else if (event.target.closest("[data-confirm-cancel]") || event.target === dialog) dialog.close();
+      });
+      dialog.addEventListener("close", () => { dialog.remove(); resolve(answer); });
+      document.body.append(dialog);
+      dialog.showModal();
+      $("[data-confirm-ok]", dialog).focus();
+    });
+  }
+
   /* ---------- Workspace access ticks ---------- */
 
   // The workspaces the administrator can switch on or off for each employee, in the order the
@@ -469,5 +501,5 @@
     document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
   })();
 
-  window.Colorways = Object.freeze({ $, $$, icon, hydrateIcons, escapeHtml, toast, flash, fieldError, api, reportError, ACCESS, WORKSPACES, canOpen, isAdmin, accessMenu });
+  window.Colorways = Object.freeze({ $, $$, icon, hydrateIcons, escapeHtml, toast, confirm: confirmDialog, flash, fieldError, api, reportError, ACCESS, WORKSPACES, canOpen, isAdmin, accessMenu });
 })();

@@ -3,7 +3,7 @@
 
   const app = window.Colorways;
   if (!app) return;
-  const { $, $$, icon, escapeHtml, toast, fieldError, api, reportError } = app;
+  const { $, $$, icon, escapeHtml, toast, fieldError, api, reportError, confirm: askConfirm } = app;
 
   const LOW_STOCK_LIMIT = 8;
   const IMAGE_DIR = "Images/inventory/";
@@ -600,14 +600,21 @@
       fields.threshold.value = String(item.threshold);
       fields.notes.value = item.notes;
       pendingImage = item.image && !isBuiltInImage(item.image) ? item.image : "";
+      // show the prices exactly as saved (a hand-typed price can differ by a cent from the markup maths)
+      fields.retailPrice.value = item.retailPrice.toFixed(2);
+      fields.wholesalePrice.value = item.wholesalePrice.toFixed(2);
+      fields.specialPrice.value = item.specialPrice.toFixed(2);
+      [fields.retailPrice, fields.wholesalePrice, fields.specialPrice].forEach((input) => { delete input.dataset.manual; });
     } else {
+      fields.sku.value = "";
+      api.get("/inventory/next-sku").then((data) => { if (!editingId && !fields.sku.value) fields.sku.value = data.sku; }).catch(() => {});
       fields.retailMarkup.value = "10";
       fields.wholesaleMarkup.value = "5";
       fields.specialMarkup.value = "2";
       fields.threshold.value = String(LOW_STOCK_LIMIT);
       pendingImage = "";
+      updateCalculatedPrices();
     }
-    updateCalculatedPrices();
 
     supplierBefore = fields.supplier.value;
     categoryBefore = fields.category.value;
@@ -710,19 +717,40 @@
   const parseNumber = (input) => (input.value.trim() === "" ? NaN : Number(input.value));
   const roundedPrice = (value) => Math.round((value + Number.EPSILON) * 100) / 100;
 
-  function updateCalculatedPrices() {
+  const PRICE_PAIRS = () => [
+    [fields.retailMarkup, fields.retailPrice],
+    [fields.wholesaleMarkup, fields.wholesalePrice],
+    [fields.specialMarkup, fields.specialPrice],
+  ];
+
+  // Recalculates the selling prices from the markups. The price boxes are number inputs, so they
+  // must receive a plain number ("12.50"), not a formatted peso string — otherwise they stay blank.
+  function updateCalculatedPrices(onlyMarkup) {
     const supplierPrice = parseNumber(fields.supplierPrice);
-    [[fields.retailMarkup, fields.retailPrice], [fields.wholesaleMarkup, fields.wholesalePrice], [fields.specialMarkup, fields.specialPrice]].forEach(([markupField, priceField]) => {
+    PRICE_PAIRS().forEach(([markupField, priceField]) => {
+      if (onlyMarkup && markupField !== onlyMarkup) return;
+      delete priceField.dataset.manual;
       const markup = parseNumber(markupField);
       priceField.value = Number.isFinite(supplierPrice) && supplierPrice >= 0 && Number.isFinite(markup) && markup >= 0
-        ? peso(roundedPrice(supplierPrice * (1 + markup / 100)))
-        : "—";
+        ? roundedPrice(supplierPrice * (1 + markup / 100)).toFixed(2)
+        : "";
     });
   }
 
-  [fields.supplierPrice, fields.retailMarkup, fields.wholesaleMarkup, fields.specialMarkup].forEach((input) => {
-    input.addEventListener("input", updateCalculatedPrices);
+  // Typing a selling price by hand works backwards to the markup, and the typed price is what gets saved.
+  PRICE_PAIRS().forEach(([markupField, priceField]) => {
+    priceField.addEventListener("input", () => {
+      const supplierPrice = parseNumber(fields.supplierPrice);
+      const price = parseNumber(priceField);
+      if (!Number.isFinite(price) || price < 0) { delete priceField.dataset.manual; return; }
+      priceField.dataset.manual = "1";
+      if (Number.isFinite(supplierPrice) && supplierPrice > 0) {
+        markupField.value = String(Math.round((price / supplierPrice - 1) * 10000) / 100);
+      }
+    });
+    markupField.addEventListener("input", () => updateCalculatedPrices(markupField));
   });
+  fields.supplierPrice.addEventListener("input", () => updateCalculatedPrices());
 
   function validateItem() {
     const values = {
@@ -749,8 +777,6 @@
     const flag = (input, text) => problems.push([input, text]);
 
     if (!values.name) flag(fields.name, "Enter the item name.");
-    if (!values.sku) flag(fields.sku, "Enter the SKU or item code.");
-    else if (items.some((item) => item.id !== editingId && sameName(item.sku, values.sku))) flag(fields.sku, "Another item already uses this SKU.");
     if (!fields.category.value) flag(fields.category, "Choose a category or add a new one.");
     if (!values.supplier || values.supplier === ADD_SUPPLIER) flag(fields.supplier, "Choose a supplier.");
     if (!Number.isInteger(values.stock) || values.stock < 0) flag(fields.stock, "Enter a whole number, 0 or more.");
@@ -769,9 +795,15 @@
     }
 
     values.supplierPrice = roundedPrice(values.supplierPrice);
-    values.retailPrice = roundedPrice(values.supplierPrice * (1 + values.retailMarkup / 100));
-    values.wholesalePrice = roundedPrice(values.supplierPrice * (1 + values.wholesaleMarkup / 100));
-    values.specialPrice = roundedPrice(values.supplierPrice * (1 + values.specialMarkup / 100));
+    [["retail", fields.retailPrice], ["wholesale", fields.wholesalePrice], ["special", fields.specialPrice]].forEach(([key, input]) => {
+      const manual = input.dataset.manual === "1" && Number.isFinite(values[`${key}Price`]) && values[`${key}Price`] >= 0;
+      values[`${key}PriceManual`] = manual;
+      values[`${key}Price`] = manual
+        ? roundedPrice(values[`${key}Price`])
+        : roundedPrice(values.supplierPrice * (1 + values[`${key}Markup`] / 100));
+    });
+    // Item codes are automatic: a new item gets its code from the server when it is saved.
+    if (!editingId) values.sku = "";
     return values;
   }
 
@@ -865,7 +897,8 @@
     const button = event.target.closest("[data-category-delete]");
     if (!button || button.disabled) return;
     const category = savedCategories.find((entry) => entry.id === button.closest("li").dataset.id);
-    if (!category || !window.confirm(`Delete the category “${category.name}”? It will be moved to the Archive.`)) return;
+    if (!category) return;
+    if (!await askConfirm({ title: "Delete category?", message: `Delete the category “${category.name}”? It will be moved to the Archive.`, confirmText: "Delete", danger: true })) return;
     try {
       await api.del(`/inventory/categories/${category.id}`);
     } catch (error) {
@@ -974,7 +1007,8 @@
     const button = event.target.closest("[data-supplier-delete]");
     if (!button || button.disabled) return;
     const supplier = suppliers.find((entry) => entry.id === button.closest("li").dataset.id);
-    if (!supplier || !window.confirm(`Delete the supplier “${supplier.name}”? It will be moved to the Archive.`)) return;
+    if (!supplier) return;
+    if (!await askConfirm({ title: "Delete supplier?", message: `Delete the supplier “${supplier.name}”? It will be moved to the Archive.`, confirmText: "Delete", danger: true })) return;
     try {
       await api.del(`/suppliers/${supplier.id}`);
     } catch (error) {

@@ -119,8 +119,8 @@
   };
 
   /** Saves a new name/email on the server. Resolves to the updated user. */
-  async function updateProfile({ name, email }) {
-    const data = await api.put("/profile", { name, email });
+  async function updateProfile({ name, email, code }) {
+    const data = await api.put("/profile", { name, email, code });
     const current = api.readSession();
     const user = cleanUser(data.user);
     if (current && user) api.writeSession({ ...current, user });

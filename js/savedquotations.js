@@ -36,7 +36,6 @@
   const searchInput = $("#saved-search");
   const sortSelect = $("#saved-sort");
   const statusDialog = $("#status-dialog");
-  const revisionDialog = $("#revision-dialog");
   const deleteDialog = $("#delete-dialog");
   const pdfPreviewDialog = $("#pdf-preview-dialog");
   const pdfPagesHost = $("#pdf-preview-pages");
@@ -200,7 +199,6 @@
     $("#delete-current").disabled = !quotation;
     $("#print-preview").disabled = !quotation;
     $("#edit-current").disabled = !quotation || !canEditQuotations();
-    $("#request-revision").disabled = !quotation;
     $("#preview-client").textContent = quotation?.client || "Select a quotation";
     $("#preview-number").textContent = quotation ? `QT-${quotation.quotationNo}` : "";
     renderApproval(quotation);
@@ -440,29 +438,6 @@
     statusDialog.close();
     render();
     toast("Quotation status updated.");
-  });
-
-  $("#request-revision").addEventListener("click", () => {
-    const quotation = selectedQuotation();
-    if (!quotation) return;
-    $("#revision-quotation-label").textContent = `QT-${quotation.quotationNo} · ${quotation.client}`;
-    $("#revision-message").value = quotation.revisionRequest || "";
-    revisionDialog.showModal();
-  });
-  $("#revision-form").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const quotation = selectedQuotation();
-    const note = $("#revision-message").value.trim();
-    if (!quotation || !note) return;
-    try {
-      await api.post(`/quotations/${quotation.id}/revision`, { note });
-    } catch (error) {
-      reportError(error);
-      return;
-    }
-    quotation.revisionRequest = note;
-    revisionDialog.close();
-    toast("Revision request saved.");
   });
 
   $("#delete-selected").addEventListener("click", () => selectedId && askDelete(selectedId));

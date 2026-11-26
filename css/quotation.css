@@ -396,3 +396,7 @@ body.quote-enlarged::before { content: ""; position: fixed; inset: 0; z-index: 4
 :root[data-theme="dark"] .preset-editor-row input { color: var(--ink); background: #171a20; border-color: #353b45; }
 :root[data-theme="dark"] .quote-dialog--preview { background: #0f1115; }
 :root[data-theme="dark"] .preview-toolbar { background: #171a20; border-color: #272c34; }
+/* Back button — only shown while the quotation table is enlarged */
+.quote-back { display: none; margin-right: auto; align-self: flex-start; }
+.quote-panel.is-enlarged .quote-back { display: inline-flex; }
+.quote-panel.is-enlarged .quote-panel__head { gap: 12px; }

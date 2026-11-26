@@ -131,8 +131,9 @@ def download_report():
     end = request.args.get("to", "").strip()
     _validate_range(start, end)
     data = build(get_db(), start or None, end or None, include_all_orders=True)
+    filename = f"SalesReport_{datetime.now().strftime('%Y-%m-%d')}.pdf"
     return Response(
         build_sales_pdf(data),
         mimetype="application/pdf",
-        headers={"Content-Disposition": 'attachment; filename="Sales-Report.pdf"'},
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )

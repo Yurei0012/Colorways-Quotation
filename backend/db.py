@@ -253,6 +253,15 @@ CREATE TABLE IF NOT EXISTS password_resets (
   used TINYINT NOT NULL DEFAULT 0,
   created_at DATETIME NOT NULL
 ){tail};
+CREATE TABLE IF NOT EXISTS profile_codes (
+  id {pk},
+  user_id INT NOT NULL,
+  code_hash VARCHAR(255) NOT NULL,
+  expires_at DATETIME NOT NULL,
+  attempts INT NOT NULL DEFAULT 0,
+  used TINYINT NOT NULL DEFAULT 0,
+  created_at DATETIME NOT NULL
+){tail};
 CREATE TABLE IF NOT EXISTS archive (
   id {pk},
   entity_type VARCHAR(30) NOT NULL,
