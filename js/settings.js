@@ -84,9 +84,11 @@
       return;
     }
 
-    // Changing personal details needs a confirmation code, e-mailed to the address on the account now.
+    // Confirmation codes are sent to the address on the account now.
     pendingProfile = { name, email, emailChanged };
-    if (await sendProfileCode()) openCodeDialog();
+    pendingPassword = null;
+    const sendButton = event.submitter || $("button[type='submit']", personalForm);
+    if (await sendConfirmationCode("profile", sendButton)) openCodeDialog("profile");
   });
 
   /* ---------- Confirmation code for personal details ---------- */
@@ -94,23 +96,67 @@
   const codeDialog = $("#profile-code-dialog");
   const codeForm = $("#profile-code-form");
   const codeInput = $("#profile-code");
+  const resendCodeButton = $("#profile-code-resend");
   let pendingProfile = null;
+  let pendingPassword = null;
+  let sendingCode = false;
+  let codeCooldownTimer = null;
 
-  async function sendProfileCode() {
+  function startCodeCooldown(seconds = 60) {
+    const until = Date.now() + seconds * 1000;
+    clearInterval(codeCooldownTimer);
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+      if (!left) {
+        clearInterval(codeCooldownTimer);
+        codeCooldownTimer = null;
+        resendCodeButton.disabled = false;
+        resendCodeButton.textContent = "Send a new code";
+        return;
+      }
+      resendCodeButton.disabled = true;
+      resendCodeButton.textContent = `Resend in ${left}s`;
+    };
+    tick();
+    codeCooldownTimer = setInterval(tick, 250);
+  }
+
+  async function sendConfirmationCode(purpose, triggerButton) {
+    if (sendingCode) return false;
+    sendingCode = true;
+    const oldLabel = triggerButton ? triggerButton.textContent : "";
+    if (triggerButton) {
+      triggerButton.disabled = true;
+      triggerButton.textContent = "Sending code…";
+    }
     try {
-      const result = await api.post("/profile/send-code", {});
-      toast(result.delivery === "email" ? `A confirmation code was sent to ${result.sentTo}.` : "Confirmation code created. Check the Flask window (e-mail is switched off).", 5000);
+      const endpoint = purpose === "password" ? "/profile/password/send-code" : "/profile/send-code";
+      const result = await api.post(endpoint, {});
+      startCodeCooldown();
+      toast(`A confirmation code was sent to ${result.sentTo}.`, 5000);
       $("#profile-code-lead").textContent = `Enter the 6-digit code we sent to ${result.sentTo}. It expires in 10 minutes.`;
       return true;
     } catch (error) {
+      if (error.data && error.data.retryAfter) startCodeCooldown(error.data.retryAfter);
       reportError(error);
       return false;
+    } finally {
+      sendingCode = false;
+      if (triggerButton && triggerButton !== resendCodeButton) {
+        triggerButton.disabled = false;
+        triggerButton.textContent = oldLabel;
+      } else if (triggerButton === resendCodeButton && !codeCooldownTimer) {
+        triggerButton.disabled = false;
+        triggerButton.textContent = oldLabel;
+      }
     }
   }
 
-  function openCodeDialog() {
+  function openCodeDialog(purpose) {
     codeInput.value = "";
     fieldError(codeInput, "");
+    $("#profile-code-title").textContent = purpose === "password" ? "Confirm your password change" : "Confirm your changes";
+    $("#profile-code-submit").textContent = purpose === "password" ? "Confirm & change password" : "Confirm & save";
     codeDialog.showModal();
     codeInput.focus();
   }
@@ -120,19 +166,49 @@
     fieldError(codeInput, "");
   });
 
-  $("#profile-code-resend").addEventListener("click", async () => {
-    if (await sendProfileCode()) { codeInput.value = ""; codeInput.focus(); }
+  resendCodeButton.addEventListener("click", async () => {
+    const purpose = pendingPassword ? "password" : "profile";
+    if (await sendConfirmationCode(purpose, resendCodeButton)) { codeInput.value = ""; codeInput.focus(); }
   });
 
   codeForm.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (!pendingProfile) return;
+    if (!pendingProfile && !pendingPassword) return;
     const code = codeInput.value.trim();
     if (code.length !== 6) {
       fieldError(codeInput, "Enter the 6-digit code.");
       codeInput.focus();
       return;
     }
+    if (pendingPassword) {
+      const { current, password } = pendingPassword;
+      const submit = $("#profile-code-submit");
+      submit.disabled = true;
+      try {
+        await auth.changePassword(current, password, code);
+      } catch (error) {
+        if (error.status === 400 && /current password/i.test(error.message)) {
+          codeDialog.close();
+          fieldError(currentPassword, error.message);
+          currentPassword.focus();
+        } else if (error.status === 400) {
+          fieldError(codeInput, error.message);
+          codeInput.focus();
+        } else {
+          reportError(error);
+        }
+        return;
+      } finally {
+        submit.disabled = false;
+      }
+
+      pendingPassword = null;
+      codeDialog.close();
+      passwordForm.reset();
+      toast("Password changed. Use it the next time you sign in.", 4000);
+      return;
+    }
+
     const { name, email, emailChanged } = pendingProfile;
     const submit = $("#profile-code-submit");
     submit.disabled = true;
@@ -181,20 +257,10 @@
 
     if (focusFirstInvalid(passwordForm)) return;
 
-    try {
-      await auth.changePassword(currentPassword.value, newPassword.value);
-    } catch (error) {
-      if (error.status === 400 && /current password/i.test(error.message)) {
-        fieldError(currentPassword, error.message);
-        currentPassword.focus();
-      } else {
-        reportError(error);
-      }
-      return;
-    }
-
-    passwordForm.reset();
-    toast("Password changed. Use it the next time you sign in.", 4000);
+    pendingProfile = null;
+    pendingPassword = { current: currentPassword.value, password: newPassword.value };
+    const sendButton = event.submitter || $("button[type='submit']", passwordForm);
+    if (await sendConfirmationCode("password", sendButton)) openCodeDialog("password");
   });
 
   /* ---------- Available to everyone ---------- */

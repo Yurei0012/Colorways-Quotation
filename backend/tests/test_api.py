@@ -4,7 +4,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from app import create_app
 import security
 
-app = create_app({"DB_ENGINE": "sqlite", "SQLITE_PATH": ":memory:", "SECRET_KEY": "test", "MAIL_ENABLED": False})
+app = create_app({"DB_ENGINE": "sqlite", "SQLITE_PATH": ":memory:", "SECRET_KEY": "test", "MAIL_ENABLED": False,
+                  "ADMIN_PASSWORD": "test-only-admin-password"})
 c = app.test_client()
 fails = []
 
@@ -19,16 +20,18 @@ def call(method, path, token=None, **kw):
 
 # ---- login
 check("wrong password -> 401", call("post", "/auth/login", json={"account": "Admin", "password": "nope"})[0] == 401)
-s, d = call("post", "/auth/login", json={"account": "Admin", "password": "123456bro"})
+s, d = call("post", "/auth/login", json={"account": "Admin", "password": "test-only-admin-password"})
 check("admin login", s == 200 and d["user"]["role"] == "admin"); A = d["token"]
-check("login by email works too", call("post", "/auth/login", json={"account": "imabnome@gmail.com", "password": "123456bro"})[0] == 200)
+check("login by email works too", call("post", "/auth/login", json={"account": "imabnome@gmail.com", "password": "test-only-admin-password"})[0] == 200)
 check("no token -> 401", call("get", "/clients")[0] == 401)
 check("garbage token -> 401", call("get", "/clients", "abc")[0] == 401)
 with app.app_context():
     from db import get_db
     check("exactly one admin", len(get_db().all("SELECT id FROM users WHERE role='admin'")) == 1)
     check("only the admin exists", get_db().one("SELECT COUNT(*) AS n FROM users")["n"] == 1)
-    check("password is hashed", get_db().one("SELECT password_hash FROM users")["password_hash"] != "123456bro")
+    check("password is hashed", get_db().one("SELECT password_hash FROM users")["password_hash"] != "test-only-admin-password")
+    check("reversible password column is retained",
+          "password_enc" in {r["name"] for r in get_db().all("PRAGMA table_info(users)")})
     for t in ("clients", "inventory_items", "quotations", "suppliers", "archive"):
         check(f"{t} starts empty", get_db().one(f"SELECT COUNT(*) AS n FROM {t}")["n"] == 0)
     check("default inventory categories are initialized",
@@ -56,13 +59,19 @@ check("employee cannot open archive", call("get", "/archive", M)[0] == 403)
 check("employee cannot open logs", call("get", "/logs", M)[0] == 403)
 check("employee has no inventory access", call("post", "/inventory", M, json={})[0] == 403)
 employee_backup = c.get("/api/backup", headers={"Authorization": f"Bearer {M}"})
-employee_dump = employee_backup.get_data(as_text=True)
-check("employee can download full SQL backup", employee_backup.status_code == 200
-      and employee_backup.mimetype == "application/sql"
-      and "CREATE TABLE users" in employee_dump and 'INSERT INTO "users"' in employee_dump)
+check("employee cannot download a database backup", employee_backup.status_code == 403)
 check("employee cannot change session timeout", call("put", "/settings/session", M, json={"sessionTimeout": 5})[0] == 403)
-s, d = call("get", f"/employees/{E}/password", A)
-check("admin can reveal employee password", s == 200 and d["password"] == "password1")
+check("employee password reveal endpoint is gone", call("get", f"/employees/{E}/password", A)[0] == 404)
+s, d = call("post", f"/employees/{E}/password-reset", A)
+RESET_TEMP = d.get("tempPassword", "")
+check("admin-triggered reset creates a temporary password", s == 200 and len(RESET_TEMP) == 10 and d["emailStatus"] == "console")
+check("admin reset invalidates existing employee password", call("post", "/auth/login", json={"account": "maria@x.com", "password": "password1"})[0] == 401)
+s, d = call("post", "/auth/login", json={"account": "maria@x.com", "password": RESET_TEMP})
+check("employee can sign in with reset password and must change it", s == 200 and d["user"]["mustChange"])
+M = d["token"]
+s, d = call("post", "/profile/password", M, json={"current": RESET_TEMP, "password": "password1"})
+check("employee can complete forced password change after reset", s == 200)
+M = d["token"]
 check("grant access", call("put", f"/employees/{E}/access", A, json={"access": {"quotation": True, "saved": True, "clients": True}})[0] == 200)
 check("remove ALL access locks the live token out", (call("put", f"/employees/{NOBODY}/access", A, json={"access": {}})[0] == 200))
 
@@ -157,6 +166,14 @@ check("dashboard reflects stock deducted by an ordered quotation",
       status == 200 and ordered_dashboard["inventory"] == {
           "items": 2, "inStock": 1, "lowStock": 0, "outOfStock": 1, "stockValue": 1595.0,
       }, ordered_dashboard.get("inventory"))
+ordered_top_items = ordered_dashboard["sales"]["topItems"]
+ordered_sales_items = call("get", "/sales", A)[1]["items"][:5]
+check("dashboard top sellers preserve revenue ranking and item sales details",
+      len(ordered_top_items) <= 5
+      and [(item["itemId"], item["units"], item["revenue"]) for item in ordered_top_items]
+      == [(item["itemId"], item["units"], item["revenue"]) for item in ordered_sales_items]
+      and all(ordered_top_items[i]["revenue"] >= ordered_top_items[i + 1]["revenue"]
+              for i in range(len(ordered_top_items) - 1)))
 s, edited_order = call("put", f"/quotations/{Q['id']}", M, json={**q, "wholesale": True})
 check("unrelated edits to an Ordered quotation remain allowed without another deduction",
       s == 200 and edited_order["quotation"]["status"] == "Ordered"
@@ -204,7 +221,7 @@ check("Not Ordered status is no longer accepted",
 with tempfile.TemporaryDirectory() as migration_dir:
     migration_cfg = {
         "DB_ENGINE": "sqlite", "SQLITE_PATH": os.path.join(migration_dir, "legacy.sqlite"),
-        "SECRET_KEY": "test", "MAIL_ENABLED": False,
+        "SECRET_KEY": "test", "MAIL_ENABLED": False, "ADMIN_PASSWORD": "test-only-admin-password",
     }
     migration_app = create_app(migration_cfg)
     with migration_app.app_context():
@@ -269,19 +286,42 @@ check("update preset", call("put", f"/presets/{P['id']}", M, json={"name": "Mont
 # ---- profile / password / footer / logs / backup
 check("profile email clash", call("put", "/profile", M, json={"name": "M", "email": "imabnome@gmail.com"})[0] == 409)
 check("profile update needs a code", call("put", "/profile", M, json={"name": "Maria S", "email": "maria.s@x.com"})[0] == 400)
-check("profile code is e-mailed", call("post", "/profile/send-code", M)[0] == 200)
+from unittest.mock import patch
+with patch("routes.auth.send_mail", return_value="sent"):
+    profile_send_status = call("post", "/profile/send-code", M)[0]
+check("profile code is e-mailed", profile_send_status == 200)
 check("profile update wrong code", call("put", "/profile", M, json={"name": "Maria S", "email": "maria.s@x.com", "code": "000000"})[0] == 400)
 with app.app_context():
     from db import get_db
     from routes.auth import _code_hash
     _uid = get_db().one("SELECT id FROM users WHERE email = %s", ("maria@x.com",))["id"]
-    get_db().run("UPDATE profile_codes SET code_hash = %s WHERE user_id = %s AND used = 0", (_code_hash(_uid, "123456"), _uid))
+    get_db().run("UPDATE profile_codes SET code_hash = %s WHERE user_id = %s AND purpose = %s AND used = 0",
+                 (_code_hash(_uid, "123456"), _uid, "profile"))
     get_db().commit()
-check("profile update", call("put", "/profile", M, json={"name": "Maria S", "email": "maria.s@x.com", "code": "123456"})[0] == 200)
+check("personal-details code cannot change password",
+      call("post", "/profile/password", M,
+           json={"current": "password1", "password": "newpassword1", "code": "123456"})[0] == 400)
+s, d = call("put", "/profile", M, json={"name": "Maria S", "email": "maria.s@x.com", "code": "123456"})
+check("profile update", s == 200, d)
 check("profile code is single-use", call("put", "/profile", M, json={"name": "Maria T", "email": "maria.s@x.com", "code": "123456"})[0] == 400)
 check("employee can sign in with new email", call("post", "/auth/login", json={"account": "maria.s@x.com", "password": "password1"})[0] == 200)
 check("wrong current password", call("post", "/profile/password", M, json={"current": "bad", "password": "newpassword1"})[0] == 400)
-s, d = call("post", "/profile/password", M, json={"current": "password1", "password": "newpassword1"}); check("change password", s == 200)
+with patch("routes.auth.send_mail", return_value="sent"):
+    password_send_status = call("post", "/profile/password/send-code", M)[0]
+check("password change requests a confirmation code", password_send_status == 200)
+with app.app_context():
+    from db import get_db
+    from routes.auth import _code_hash
+    _uid = get_db().one("SELECT id FROM users WHERE email = %s", ("maria.s@x.com",))["id"]
+    get_db().run("UPDATE profile_codes SET code_hash = %s WHERE user_id = %s AND purpose = %s AND used = 0",
+                 (_code_hash(_uid, "654321"), _uid, "password"))
+    get_db().commit()
+check("password code cannot update personal details",
+      call("put", "/profile", M,
+           json={"name": "Maria T", "email": "maria.s@x.com", "code": "654321"})[0] == 400)
+check("password change rejects a missing code", call("post", "/profile/password", M, json={"current": "password1", "password": "newpassword1"})[0] == 400)
+check("password change rejects an invalid code", call("post", "/profile/password", M, json={"current": "password1", "password": "newpassword1", "code": "000000"})[0] == 400)
+s, d = call("post", "/profile/password", M, json={"current": "password1", "password": "newpassword1", "code": "654321"}); check("change password with valid code", s == 200)
 check("old token is dead after password change", call("get", "/auth/me", M)[0] == 401)
 M = d["token"]; check("fresh token works", call("get", "/auth/me", M)[0] == 200)
 check("footer: employee cannot write", call("put", "/settings/footer", M, json={"text": "x"})[0] == 403)
@@ -357,11 +397,19 @@ check("restore refused when SKU is now used", s == 409, r)
 s, d = call("post", "/auth/forgot/send-code", json={"email": "ghost@x.com"}); check("forgot: unknown email gives same answer", s == 200)
 import io, contextlib
 buf = io.StringIO()
-with contextlib.redirect_stdout(buf):
-    call("post", "/auth/forgot/send-code", json={"email": "imabnome@gmail.com"})
-import re
-m = re.search(r"code is (\d{6})", buf.getvalue()); code = m.group(1) if m else ""
-check("forgot: code printed to console without SMTP", bool(code))
+import routes.auth as auth_routes
+original_randbelow = auth_routes.secrets.randbelow
+auth_routes.secrets.randbelow = lambda _: 123456
+auth_routes._code_send_until.clear()
+try:
+    with contextlib.redirect_stdout(buf):
+        with patch("routes.auth.send_mail", return_value="sent"):
+            call("post", "/auth/forgot/send-code", json={"email": "imabnome@gmail.com"})
+finally:
+    auth_routes.secrets.randbelow = original_randbelow
+code = "123456"
+check("forgot: reset code is not printed to console",
+      "123456" not in buf.getvalue())
 check("forgot: wrong code", call("post", "/auth/forgot/reset", json={"email": "imabnome@gmail.com", "code": "000000" if code != "000000" else "111111", "password": "brandnew123"})[0] == 400)
 check("forgot: right code resets", call("post", "/auth/forgot/reset", json={"email": "imabnome@gmail.com", "code": code, "password": "brandnew123"})[0] == 200)
 check("forgot: code can't be reused", call("post", "/auth/forgot/reset", json={"email": "imabnome@gmail.com", "code": code, "password": "another12345"})[0] == 400)

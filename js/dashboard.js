@@ -45,6 +45,22 @@
       </tr>`).join("");
   }
 
+  function renderTopSellers(topItems) {
+    const host = $("#dashboard-top-sellers");
+    const items = Array.isArray(topItems) ? topItems.slice(0, 5) : [];
+    if (!items.length) {
+      host.innerHTML = '<tr><td class="dashboard-empty" colspan="4">No sales data available yet.</td></tr>';
+      return;
+    }
+    host.innerHTML = items.map((item) => `
+      <tr>
+        <td>${escapeHtml(item.name || "—")}</td>
+        <td>${escapeHtml(item.sku || "—")}</td>
+        <td>${Number(item.units || 0).toLocaleString()}</td>
+        <td class="dashboard-table__amount">${escapeHtml(currency.format(Number(item.revenue || 0)))}</td>
+      </tr>`).join("");
+  }
+
   function render(data) {
     const { inventory } = data;
     $("#inventory-items").textContent = inventory.items.toLocaleString();
@@ -59,6 +75,7 @@
     $("#dashboard-sales-revenue").textContent = sales ? currency.format(sales.thisMonth.revenue) : "—";
     $("#dashboard-sales-orders").textContent = sales ? sales.thisMonth.orders.toLocaleString() : "—";
     $("#dashboard-sales-units").textContent = sales ? sales.thisMonth.units.toLocaleString() : "—";
+    renderTopSellers(data.sales && data.sales.topItems);
     renderLogs(data.logs);
     renderQuotations(data.quotations);
   }
@@ -78,17 +95,19 @@
       }
     }
 
-    const [inventoryData, logsData, quotationsData, employeesData] = await Promise.all([
+    const [inventoryData, logsData, quotationsData, employeesData, salesData] = await Promise.all([
       api.get("/inventory", options),
       api.get("/logs", options),
       api.get("/quotations", options),
       api.get("/employees", options),
+      api.get("/sales", options),
     ]);
     const items = inventoryData.items;
     const employeeActors = new Set(employeesData.employees.flatMap((employee) => [employee.name, employee.email]
       .filter(Boolean).map((actor) => actor.toLocaleLowerCase())));
 
     return {
+      sales: { topItems: salesData.topItems || (salesData.items || []).slice(0, 5) },
       inventory: {
         items: items.length,
         inStock: items.filter((item) => Number(item.stock) > 0).length,

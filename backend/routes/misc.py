@@ -188,7 +188,7 @@ def _mysql_backup(db, database_name):
 
 
 @bp.get("/backup")
-@require()
+@require(admin=True)
 def backup():
     db = get_db()
     if db.engine == "mysql":

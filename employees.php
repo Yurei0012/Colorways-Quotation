@@ -23,7 +23,7 @@ page_start(['title' => 'Employees', 'page' => 'employees', 'role' => 'admin', 'c
                 <tr>
                   <th scope="col">Employee Name</th>
                   <th scope="col">Email</th>
-                  <th scope="col">Password</th>
+                  <th scope="col">Password reset</th>
                   <th scope="col">Workspace Edit Access</th>
                   <th scope="col" class="col-center">Actions</th>
                   <th scope="col" class="col-center">Delete Account</th>
@@ -80,7 +80,7 @@ page_start(['title' => 'Employees', 'page' => 'employees', 'role' => 'admin', 'c
       <button class="button" type="button" id="confirm-delete">Delete</button>
     </div>
   </dialog>
-  <!-- Shown when the e-mail could not be sent: the admin has to hand the details over -->
+  <!-- Shown when the e-mail could not be sent: the admin has to hand the temporary password over -->
   <dialog class="modal" id="credentials-dialog" aria-labelledby="credentials-title">
     <div class="modal__body">
       <h2 id="credentials-title">Account created</h2>

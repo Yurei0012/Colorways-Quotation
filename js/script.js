@@ -204,22 +204,25 @@
     const message = $("#form-message");
     const COOLDOWN_SECONDS = 60;
     let cooldownTimer = null;
+    let sendingCode = false;
+    let cooldownUntil = 0;
 
-    function startCooldown() {
+    function startCooldown(seconds = COOLDOWN_SECONDS) {
       const label = $(".btn__label", sendCode);
-      let left = COOLDOWN_SECONDS;
+      cooldownUntil = Date.now() + seconds * 1000;
       clearInterval(cooldownTimer);
       sendCode.disabled = true;
 
       const tick = () => {
+        const left = Math.max(0, Math.ceil((cooldownUntil - Date.now()) / 1000));
         if (left <= 0) {
           clearInterval(cooldownTimer);
+          cooldownTimer = null;
           label.textContent = "Send Code";
           sendCode.disabled = false;
           return;
         }
         label.textContent = `Resend in ${left}s`;
-        left -= 1;
       };
 
       tick();
@@ -227,6 +230,7 @@
     }
 
     sendCode.addEventListener("click", async () => {
+      if (sendingCode || sendCode.disabled) return;
       clearError(email);
       hideMessage(message);
 
@@ -237,18 +241,20 @@
         return;
       }
 
+      sendingCode = true;
       setBusy(sendCode, true, "Sending…");
       try {
-        const result = await api.sendCode(value);
+        await api.sendCode(value);
         setBusy(sendCode, false);
         startCooldown();
-        showMessage(message, result.delivery === "console"
-          ? `If ${value} has an account, a code was created. E-mail isn't set up yet, so it was printed in the server's terminal window.`
-          : `If ${value} has an account, we sent a verification code to it.`, "success");
+        showMessage(message, `If ${value} has an account, we sent a verification code to it.`, "success");
         code.focus();
       } catch (error) {
         setBusy(sendCode, false);
+        if (error.data && error.data.retryAfter) startCooldown(error.data.retryAfter);
         showMessage(message, error.message || "Couldn't send the code. Please try again.", "error");
+      } finally {
+        sendingCode = false;
       }
     });
 

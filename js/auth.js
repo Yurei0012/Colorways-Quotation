@@ -127,8 +127,8 @@
     return user;
   }
 
-  async function changePassword(current, password) {
-    const data = await api.post("/profile/password", { current, password });
+  async function changePassword(current, password, code) {
+    const data = await api.post("/profile/password", { current, password, ...(code ? { code } : {}) });
     const stored = api.readSession();
     if (stored && data.token) api.writeSession({ ...stored, token: data.token });
   }

@@ -30,8 +30,13 @@ How it fits together: **Apache (XAMPP)** serves the PHP pages → the pages' Jav
    copy .env.example .env
    ```
 5. Open `backend\.env`: set `SECRET_KEY` and `MAIL_SECRET` to long random text, and your SMTP login
-   (`SMTP_USER` / `SMTP_PASSWORD` — for Gmail use an *App password*). XAMPP's MySQL works with the defaults
-   (user `root`, empty password). No SMTP yet? Put `MAIL_ENABLED=false` and e-mails are printed in the Flask window.
+   (`SMTP_USER` / `SMTP_PASSWORD` — for Gmail use an *App password*). Development can use XAMPP's MySQL defaults
+   (user `root`, empty password). No SMTP yet? Put `MAIL_ENABLED=false` for local testing.
+6. For production, set `APP_ENV=production`, `DB_ENGINE=mysql`, a dedicated non-root MySQL account with a strong
+   password, `MAIL_ENABLED=true`, a unique secret key and mail secret (at least 32 characters each), and
+   `ADMIN_ACCOUNT`, `ADMIN_EMAIL`, and a unique `ADMIN_PASSWORD` (at least 12 characters). Administrator bootstrap
+   credentials are required only when the database has no administrator; existing administrator credentials are never
+   overwritten on restart. Do not use the documented development login in production.
 
 ## Every time
 1. XAMPP: Apache + MySQL running.
@@ -40,7 +45,8 @@ How it fits together: **Apache (XAMPP)** serves the PHP pages → the pages' Jav
 3. Open `http://localhost/Colorways-Sales/index.html` in a browser. In this workspace, XAMPP's `Colorways-Sales`
    directory points to this project; the existing `http://localhost/Colorways` install is left unchanged.
    VS Code Live Server redirects to the Apache URL because Live Server does not execute PHP.
-   Sign in with account `Admin`, password `123456bro`.
+   Before first startup, configure `ADMIN_ACCOUNT`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` in `backend/.env` for a fresh
+   installation. Existing administrator accounts keep their current passwords.
 
 ## What's new in this version
 Landing page · everything moved to PHP · shared smooth sidebar hover · Add Client + full client form (Company ID, TIN,

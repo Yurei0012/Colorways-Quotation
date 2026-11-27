@@ -9,7 +9,6 @@ import urllib.request
 from datetime import datetime, timezone
 from functools import wraps
 
-from cryptography.fernet import Fernet, InvalidToken
 from flask import current_app, g, jsonify, request
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -61,24 +60,6 @@ def hash_password(password):
 
 def verify_password(stored_hash, password):
     return bool(stored_hash) and check_password_hash(stored_hash, password)
-
-
-def _fernet():
-    key = hashlib.sha256(("pw-reveal:" + current_app.config["SECRET_KEY"]).encode()).digest()
-    return Fernet(base64.urlsafe_b64encode(key))
-
-
-def encrypt_password(password):
-    """Employees' passwords can be shown to the administrator, so a reversible (encrypted) copy is kept
-    next to the one-way hash that is used for signing in."""
-    return _fernet().encrypt(password.encode()).decode()
-
-
-def decrypt_password(token):
-    try:
-        return _fernet().decrypt(token.encode()).decode()
-    except (InvalidToken, AttributeError):
-        return None
 
 
 # ---------------------------------------------------------------- tokens
@@ -290,13 +271,18 @@ class MailError(Exception):
     pass
 
 
-def send_mail(to, subject, text, html=None, attachments=None):
+def send_mail(to, subject, text, html=None, attachments=None, allow_console=True):
     """Hands an e-mail to the PHP mailer (PHPMailer on XAMPP). attachments: [(filename, bytes, mime)].
-    Returns "sent", or "console" when MAIL_ENABLED=false. Raises MailError when it can't be delivered."""
+    Returns "sent", or "console" when MAIL_ENABLED=false and console fallback is allowed.
+    Raises MailError when it can't be delivered or console fallback is disabled."""
     cfg = current_app.config
     if not cfg["MAIL_ENABLED"]:
+        if not allow_console:
+            raise MailError("E-mail delivery is unavailable.")
         names = ", ".join(a[0] for a in (attachments or []))
-        print(f"\n[Colorways] E-mail to {to}\n  Subject: {subject}\n  {text}\n  Attachments: {names or 'none'}\n", flush=True)
+        safe_text = re.sub(r"(?i)(temporary password:\s*)\S+", r"\1[REDACTED]", text)
+        safe_text = re.sub(r"\b\d{6}\b", "[REDACTED]", safe_text)
+        print(f"\n[Colorways] E-mail to {to}\n  Subject: {subject}\n  {safe_text}\n  Attachments: {names or 'none'}\n", flush=True)
         return "console"
     import base64
     payload = {"to": to, "subject": subject, "text": text, "html": html or "",

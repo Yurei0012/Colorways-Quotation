@@ -158,6 +158,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
 CREATE TABLE IF NOT EXISTS profile_codes (
   id INT AUTO_INCREMENT PRIMARY KEY,
   user_id INT NOT NULL,
+  purpose VARCHAR(32) NOT NULL DEFAULT 'profile',
   code_hash VARCHAR(255) NOT NULL,
   expires_at DATETIME NOT NULL,
   attempts INT NOT NULL DEFAULT 0,

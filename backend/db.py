@@ -256,6 +256,7 @@ CREATE TABLE IF NOT EXISTS password_resets (
 CREATE TABLE IF NOT EXISTS profile_codes (
   id {pk},
   user_id INT NOT NULL,
+  purpose VARCHAR(32) NOT NULL DEFAULT 'profile',
   code_hash VARCHAR(255) NOT NULL,
   expires_at DATETIME NOT NULL,
   attempts INT NOT NULL DEFAULT 0,
@@ -294,6 +295,7 @@ def schema_sql(engine="mysql"):
 MIGRATIONS = [
     ("users", "must_change", "TINYINT NOT NULL DEFAULT 0"),
     ("users", "last_seen", "DATETIME NULL"),
+    ("profile_codes", "purpose", "VARCHAR(32) NOT NULL DEFAULT 'profile'"),
     ("clients", "company_code", "VARCHAR(20) NOT NULL DEFAULT ''"),
     ("clients", "tin_number", "VARCHAR(40) NOT NULL DEFAULT ''"),
     ("clients", "landline", "VARCHAR(40) NOT NULL DEFAULT ''"),
@@ -366,6 +368,7 @@ def close_db(exc=None):
 def init_db(app):
     """Creates the database + tables if missing and the single administrator account."""
     from security import hash_password  # local import: avoids a cycle at start-up
+    from config import validate_initial_admin
 
     cfg = app.config
     if cfg["DB_ENGINE"] == "mysql":
@@ -416,6 +419,7 @@ def init_db(app):
         conn.commit()
 
     if not conn.one("SELECT id FROM users WHERE role = %s", ("admin",)):
+        validate_initial_admin(cfg)
         stamp = now_str()
         conn.run(
             "INSERT INTO users (role, account, name, email, password_hash, access_quotation, access_inventory, "

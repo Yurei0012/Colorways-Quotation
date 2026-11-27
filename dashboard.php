@@ -53,6 +53,18 @@ page_start(['title' => 'Dashboard', 'page' => 'dashboard', 'role' => 'admin', 'c
         </div>
       </section>
 
+      <section class="dashboard-panel" aria-labelledby="dashboard-top-sellers-title">
+        <div class="dashboard-panel__head">
+          <div><h2 id="dashboard-top-sellers-title">Top Sellers</h2><p>Top five items by sales revenue</p></div>
+        </div>
+        <div class="dashboard-table-wrap">
+          <table class="dashboard-table">
+            <thead><tr><th scope="col">Item Name</th><th scope="col">SKU</th><th scope="col">Units Sold</th><th scope="col" class="dashboard-table__amount">Revenue</th></tr></thead>
+            <tbody id="dashboard-top-sellers"><tr><td class="dashboard-empty" colspan="4">Loading sales…</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
       <div class="dashboard__sections">
         <section class="dashboard-panel" aria-labelledby="dashboard-logs-title">
           <div class="dashboard-panel__head">

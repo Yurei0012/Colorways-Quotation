@@ -9,6 +9,7 @@ from reportlab.lib.enums import TA_CENTER, TA_RIGHT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfgen import canvas as rl_canvas
 from reportlab.platypus import HRFlowable, Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
@@ -18,6 +19,30 @@ ADDRESS = "0521 Arnaldo Highway, Brgy. Santiago, General Trias City, Cavite"
 PHONES = "(046) 4873741 / 09660042202"
 TERMS = ["1. Prices quoted herein are valid for thirty (30) days from the date of this quotation unless otherwise stated.",
          "2. Delivery lead time is 1-3 days depending on order volume, and may take up to 7 days for bulk orders."]
+
+
+def _footer_text_lines(text, max_width):
+    """Wrap footer text at glyph boundaries so no rendered line exceeds the page width."""
+    font, size = "Helvetica", 8
+    result = []
+    for paragraph in (str(text).splitlines() or [str(text)]):
+        line = ""
+        for char in paragraph:
+            if line and pdfmetrics.stringWidth(line + char, font, size) > max_width:
+                result.append(line)
+                line = char
+            else:
+                line += char
+        if line or not paragraph:
+            result.append(line)
+    return result
+
+
+def _footer_bottom_margin(footer):
+    footer = footer or {}
+    text_lines = _footer_text_lines(footer.get("text", ""), A4[0] - 36 * mm) if footer.get("text") else []
+    rows = len(text_lines) + int(bool(footer.get("pageNumbers")))
+    return max(24 * mm, (12 + 4 * rows) * mm)
 
 
 def money(value):
@@ -64,8 +89,9 @@ class _Numbered(rl_canvas.Canvas):
 
     def _draw_footer(self, total):
         f = self.footer or {}
-        lines = ([f["text"]] if f.get("text") else []) + ([f"Page {self._pageNumber} of {total}"] if f.get("pageNumbers") else [])
-        if not lines:
+        text_lines = _footer_text_lines(f.get("text", ""), A4[0] - 36 * mm) if f.get("text") else []
+        page_numbers = bool(f.get("pageNumbers"))
+        if not text_lines and not page_numbers:
             return
         self.setFont("Helvetica", 8)
         self.setFillColor(colors.HexColor("#6b7280"))
@@ -73,8 +99,11 @@ class _Numbered(rl_canvas.Canvas):
         x = {"left": 18 * mm, "center": A4[0] / 2, "right": A4[0] - 18 * mm}[align]
         draw = {"left": self.drawString, "center": self.drawCentredString, "right": self.drawRightString}[align]
         y = 12 * mm
-        for line in reversed(lines):
-            draw(x, y, line[:160])
+        if page_numbers:
+            draw(x, y, f"Page {self._pageNumber} of {total}")
+            y += 4 * mm
+        for line in reversed(text_lines):
+            draw(x, y, line)
             y += 4 * mm
 
 
@@ -120,7 +149,8 @@ def build_pdf(q, footer=None, client=None):
         p("*** THIS IS SYSTEM GENERATED QUOTATION ***", center)]))
 
     buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=14 * mm, bottomMargin=24 * mm,
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=14 * mm,
+                            bottomMargin=_footer_bottom_margin(footer),
                             title=f"Quotation QT-{q['quotationNo']}", author="Colorways")
     canvas_cls = type("FooterCanvas", (_Numbered,), {"footer": footer})
     doc.build(story, canvasmaker=canvas_cls)

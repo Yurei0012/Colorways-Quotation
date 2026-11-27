@@ -1,11 +1,15 @@
 import hashlib
+import hmac
 import secrets
+import threading
+import time
+import math
 from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, current_app, jsonify, request
 
 from db import get_db, now_str
-from security import (EMAIL_RE, RESTRICTED_MESSAGE, MailError, access_of, body, current_user, encrypt_password, fail,
+from security import (EMAIL_RE, RESTRICTED_MESSAGE, MailError, access_of, body, current_user, fail,
                       hash_password, log, make_token, public_user, require, s, send_mail, session_timeout_minutes,
                       throttle_check, throttle_clear, throttle_fail, verify_password)
 
@@ -71,6 +75,24 @@ def timed_out():
 # ---------------------------------------------------------------- forgot password
 
 CODE_MINUTES = 10
+CODE_RESEND_SECONDS = 60
+_code_send_until = {}
+_code_send_lock = threading.Lock()
+
+
+def _reserve_code_send(key):
+    now = time.monotonic()
+    with _code_send_lock:
+        until = _code_send_until.get(key, 0)
+        if until > now:
+            fail("Please wait before requesting another code.", 429,
+                 retryAfter=max(1, math.ceil(until - now)))
+        _code_send_until[key] = now + CODE_RESEND_SECONDS
+
+
+def _release_code_send(key):
+    with _code_send_lock:
+        _code_send_until.pop(key, None)
 
 
 def _code_hash(user_id, code):
@@ -84,10 +106,10 @@ def send_code():
         fail("Enter a valid work email.")
     key = ("forgot", request.remote_addr)
     throttle_check(key)
+    _reserve_code_send(("forgot-code", request.remote_addr))
     throttle_fail(key)  # every request counts toward the limit
     db = get_db()
     user = db.one("SELECT * FROM users WHERE LOWER(email) = %s", (email,))
-    delivery = "email" if current_app.config["MAIL_ENABLED"] else "console"   # says nothing about the account
     if user:
         code = f"{secrets.randbelow(10 ** 6):06d}"
         expires = (datetime.now(timezone.utc) + timedelta(minutes=CODE_MINUTES)).strftime("%Y-%m-%d %H:%M:%S")
@@ -99,12 +121,12 @@ def send_code():
         html = (f"<p>Your Colorways verification code is</p><p style='font-size:28px;letter-spacing:4px'><b>{code}</b></p>"
                 f"<p>It expires in {CODE_MINUTES} minutes. If you didn't ask for this, ignore this message.</p>")
         try:
-            delivery = "email" if send_mail(user["email"], "Your Colorways verification code", text, html) == "sent" else "console"
-        except MailError as exc:
-            print(f"[Colorways] Could not e-mail the reset code ({exc}). The code is {code}", flush=True)
-            delivery = "console"
+            send_mail(user["email"], "Your Colorways verification code", text, html, allow_console=False)
+        except MailError:
+            # Keep the response identical for known and unknown addresses.
+            current_app.logger.error("Could not e-mail a password reset verification code.")
     # Same answer whether or not the address has an account.
-    return jsonify(ok=True, delivery=delivery)
+    return jsonify(ok=True)
 
 
 @bp.post("/auth/forgot/reset")
@@ -121,14 +143,13 @@ def reset_password():
     row = db.one("SELECT * FROM password_resets WHERE user_id = %s AND used = 0 ORDER BY id DESC", (user["id"],))
     if not row or str(row["expires_at"])[:19] < now_str() or row["attempts"] >= 5:
         fail(bad, 400)
-    if row["code_hash"] != _code_hash(user["id"], code):
+    if not hmac.compare_digest(row["code_hash"], _code_hash(user["id"], code)):
         db.run("UPDATE password_resets SET attempts = attempts + 1 WHERE id = %s", (row["id"],))
         db.commit()  # keep the attempt count even though this request ends in an error
         fail(bad, 400)
 
-    enc = encrypt_password(password) if user["role"] != "admin" else None
-    db.run("UPDATE users SET password_hash = %s, password_enc = %s, must_change = 0, updated_at = %s WHERE id = %s",
-           (hash_password(password), enc, now_str(), user["id"]))
+    db.run("UPDATE users SET password_hash = %s, must_change = 0, updated_at = %s WHERE id = %s",
+           (hash_password(password), now_str(), user["id"]))
     db.run("UPDATE password_resets SET used = 1 WHERE user_id = %s", (user["id"],))
     log("Reset Password", "Administration", "Reset the password with an e-mailed code.", user=user)
     throttle_clear(("forgot", request.remote_addr))
@@ -140,36 +161,57 @@ def reset_password():
 @bp.post("/profile/send-code")
 @require()
 def send_profile_code():
-    """E-mails a 6-digit confirmation code to the address currently on the account."""
-    me_row, db = current_user(), get_db()
-    key = ("profile-code", me_row["id"])
-    throttle_check(key)
-    throttle_fail(key)  # every request counts toward the limit
+    """E-mails a 6-digit confirmation code for changing personal details."""
+    return _send_confirmation_code(current_user(), "profile")
+
+
+@bp.post("/profile/password/send-code")
+@require()
+def send_password_code():
+    """E-mails a 6-digit confirmation code for changing the password."""
+    return _send_confirmation_code(current_user(), "password")
+
+
+def _send_confirmation_code(me_row, purpose):
+    db = get_db()
+    throttle_key = ("profile-code", me_row["id"])
+    cooldown_key = ("profile-code-send", me_row["id"], purpose)
+    throttle_check(throttle_key)
+    _reserve_code_send(cooldown_key)
+    throttle_fail(throttle_key)  # every request counts toward the limit
     code = f"{secrets.randbelow(10 ** 6):06d}"
     expires = (datetime.now(timezone.utc) + timedelta(minutes=CODE_MINUTES)).strftime("%Y-%m-%d %H:%M:%S")
-    db.run("UPDATE profile_codes SET used = 1 WHERE user_id = %s", (me_row["id"],))
-    db.run("INSERT INTO profile_codes (user_id, code_hash, expires_at, created_at) VALUES (%s, %s, %s, %s)",
-           (me_row["id"], _code_hash(me_row["id"], code), expires, now_str()))
-    text = (f"Your confirmation code for changing your personal details is {code}. It expires in {CODE_MINUTES} minutes.\n"
-            "If you didn't ask for this, someone may be using your account. Change your password.")
-    html = (f"<p>Your Colorways confirmation code for changing your personal details is</p>"
+    db.run("UPDATE profile_codes SET used = 1 WHERE user_id = %s AND purpose = %s",
+           (me_row["id"], purpose))
+    db.run("INSERT INTO profile_codes (user_id, purpose, code_hash, expires_at, created_at) VALUES (%s, %s, %s, %s, %s)",
+           (me_row["id"], purpose, _code_hash(me_row["id"], code), expires, now_str()))
+    label = "personal details" if purpose == "profile" else "password"
+    warning = "If you didn't ask for this, someone may be using your account."
+    if purpose == "profile":
+        warning += " Change your password."
+    text = (f"Your confirmation code for changing your {label} is {code}. It expires in {CODE_MINUTES} minutes.\n"
+            f"{warning}")
+    html = (f"<p>Your Colorways confirmation code for changing your {label} is</p>"
             f"<p style='font-size:28px;letter-spacing:4px'><b>{code}</b></p>"
-            f"<p>It expires in {CODE_MINUTES} minutes. If you didn't ask for this, someone may be using your account. Change your password.</p>")
-    delivery = "email" if current_app.config["MAIL_ENABLED"] else "console"
+            f"<p>It expires in {CODE_MINUTES} minutes. {warning}</p>")
     try:
-        delivery = "email" if send_mail(me_row["email"], "Your Colorways confirmation code", text, html) == "sent" else "console"
-    except MailError as exc:
-        print(f"[Colorways] Could not e-mail the confirmation code ({exc}). The code is {code}", flush=True)
-        delivery = "console"
-    return jsonify(ok=True, delivery=delivery, sentTo=me_row["email"])
+        send_mail(me_row["email"], "Your Colorways confirmation code", text, html, allow_console=False)
+    except MailError:
+        _release_code_send(cooldown_key)
+        current_app.logger.error("Could not e-mail an account confirmation code.")
+        fail("Could not send the confirmation code. Please try again later.", 502)
+    return jsonify(ok=True, sentTo=me_row["email"])
 
 
-def _check_profile_code(db, user_id, code):
+def _check_profile_code(db, user_id, code, purpose):
     bad = "That confirmation code is wrong or has expired. Request a new one."
-    row = db.one("SELECT * FROM profile_codes WHERE user_id = %s AND used = 0 ORDER BY id DESC", (user_id,))
+    row = db.one(
+        "SELECT * FROM profile_codes WHERE user_id = %s AND purpose = %s AND used = 0 ORDER BY id DESC",
+        (user_id, purpose),
+    )
     if not row or str(row["expires_at"])[:19] < now_str() or row["attempts"] >= 5:
         fail(bad, 400)
-    if row["code_hash"] != _code_hash(user_id, code):
+    if not hmac.compare_digest(row["code_hash"], _code_hash(user_id, code)):
         db.run("UPDATE profile_codes SET attempts = attempts + 1 WHERE id = %s", (row["id"],))
         db.commit()  # keep the attempt count even though this request ends in an error
         fail(bad, 400)
@@ -193,7 +235,7 @@ def update_profile():
         code = s(data, "code")
         if not code:
             fail("Enter the confirmation code we e-mailed you.", 400, codeRequired=True)
-        _check_profile_code(db, me_row["id"], code)
+        _check_profile_code(db, me_row["id"], code, "profile")
     # An employee signs in with their email, so the account name follows it. The admin keeps "Admin".
     account = me_row["account"] if me_row["role"] == "admin" else email
     db.run("UPDATE users SET name = %s, email = %s, account = %s, updated_at = %s WHERE id = %s",
@@ -215,10 +257,14 @@ def change_password():
     if new == current:
         fail("Choose a different password from the current one.")
     db = get_db()
-    enc = encrypt_password(new) if me_row["role"] != "admin" else None
+    if not me_row.get("must_change"):
+        code = s(data, "code")
+        if not code:
+            fail("Enter the confirmation code we e-mailed you.", 400, codeRequired=True)
+        _check_profile_code(db, me_row["id"], code, "password")
     new_hash = hash_password(new)
-    db.run("UPDATE users SET password_hash = %s, password_enc = %s, must_change = 0, updated_at = %s WHERE id = %s",
-           (new_hash, enc, now_str(), me_row["id"]))
+    db.run("UPDATE users SET password_hash = %s, must_change = 0, updated_at = %s WHERE id = %s",
+           (new_hash, now_str(), me_row["id"]))
     log("Changed Password", "Administration", "Changed password.")
     row = db.one("SELECT * FROM users WHERE id = %s", (me_row["id"],))
     return jsonify(ok=True, token=make_token(row))   # the old token stops working, so hand back a fresh one
