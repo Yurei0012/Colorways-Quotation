@@ -1,6 +1,7 @@
 import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from html import escape as escape_html
 
 from flask import Blueprint, Response, current_app, jsonify
 
@@ -263,9 +264,12 @@ def _change_status(db, row, status):
 @require(admin=True)
 def set_status(qid):
     db = get_db()
-    row, status = _existing(db, qid), s(body(), "status")
+    data = body()
+    row, status = _existing(db, qid), s(data, "status")
     if status not in STATUSES:
         fail("Choose a valid status.")
+    if row["status"] == "Ordered" and status != "Ordered" and data.get("confirmed") is not True:
+        fail("Confirm the status change before changing this ordered quotation.", 409)
     _change_status(db, row, status)
     log("Updated Quotation Status", "Quotations", f"QT-{row['quotation_no']} ({row['company']}): {row['status']} → {status}.")
     notify("quotation", f"QT-{row['quotation_no']} status updated", f"{actor_name()} changed its status to {status}.",
@@ -336,13 +340,7 @@ def send(qid):
     text = (f"{greeting}\n\n{note + chr(10) + chr(10) if note else ''}Please find attached our quotation QT-{q['quotationNo']} dated {q['date']} "
             f"for {len(q['items'])} item(s), total ₱{q['total']:,.2f}. It is valid until {q['validUntil']}.\n\nThank you,\n"
             "Colorways Office and School Supplies\n(046) 4873741 / 09660042202")
-    rows = "".join(f"<tr><td>{i['qty']} {i['uom']}</td><td>{i['name']}</td><td align='right'>₱{i['unitPrice']:,.2f}</td>"
-                   f"<td align='right'>₱{i['amount']:,.2f}</td></tr>" for i in q["items"])
-    html = (f"<p>{greeting}</p>" + (f"<p>{note}</p>" if note else "") +
-            f"<p>Please find attached our quotation <b>QT-{q['quotationNo']}</b> dated {q['date']}. It is valid until {q['validUntil']}.</p>"
-            f"<table cellpadding='6' style='border-collapse:collapse;border:1px solid #ddd'><tr><th>Qty</th><th>Item</th><th>Unit</th><th>Total</th></tr>{rows}"
-            f"<tr><td colspan='3' align='right'><b>Total</b></td><td align='right'><b>₱{q['total']:,.2f}</b></td></tr></table>"
-            "<p>Thank you,<br>Colorways Office and School Supplies<br>(046) 4873741 / 09660042202</p>")
+    html = _quotation_email_html(q, note)
     try:
         send_mail(to, subject, text, html, [(f"Quotation-QT-{q['quotationNo']}.pdf", pdf, "application/pdf")])
     except MailError as exc:
@@ -357,6 +355,20 @@ def send(qid):
     if me["role"] != "admin":
         notify("sent", f"QT-{q['quotationNo']} was e-mailed", f"{actor_name()} sent it to {to}.", "savedquotations.php")
     return jsonify(quotation=load_all(db, "WHERE id = %s", (row["id"],))[0])
+
+
+def _quotation_email_html(q, note):
+    greeting = escape_html(f"Dear {q['client']},")
+    safe_note = escape_html(note)
+    rows = "".join(f"<tr><td>{escape_html(str(i['qty']))} {escape_html(str(i['uom']))}</td>"
+                   f"<td>{escape_html(str(i['name']))}</td><td align='right'>₱{i['unitPrice']:,.2f}</td>"
+                   f"<td align='right'>₱{i['amount']:,.2f}</td></tr>" for i in q["items"])
+    return (f"<p>{greeting}</p>" + (f"<p>{safe_note}</p>" if note else "") +
+            f"<p>Please find attached our quotation <b>QT-{escape_html(str(q['quotationNo']))}</b> "
+            f"dated {escape_html(str(q['date']))}. It is valid until {escape_html(str(q['validUntil']))}.</p>"
+            f"<table cellpadding='6' style='border-collapse:collapse;border:1px solid #ddd'><tr><th>Qty</th><th>Item</th><th>Unit</th><th>Total</th></tr>{rows}"
+            f"<tr><td colspan='3' align='right'><b>Total</b></td><td align='right'><b>₱{q['total']:,.2f}</b></td></tr></table>"
+            "<p>Thank you,<br>Colorways Office and School Supplies<br>(046) 4873741 / 09660042202</p>")
 
 
 def _pdf_response(pdf, number):

@@ -5,7 +5,7 @@
   const app = window.Colorways;
   if (!app) return;
 
-  const { $, escapeHtml, toast, api, reportError, isAdmin } = app;
+  const { $, escapeHtml, toast, api, reportError, isAdmin, confirm: askConfirm } = app;
   const canEditQuotations = () => {
     const session = window.ColorwaysAuth && window.ColorwaysAuth.session();
     return Boolean(session && (session.role === "admin" || session.access?.quotation));
@@ -429,8 +429,24 @@
     event.preventDefault();
     const quotation = selectedQuotation();
     if (!quotation) return;
+    const newStatus = $("#status-value").value;
+    if (quotation.status === "Ordered" && newStatus !== "Ordered") {
+      const confirmed = await askConfirm({
+        title: "Are you sure you want to change the status of this quotation?",
+        message: "Changing the status of a quotation that is currently marked as Ordered may affect the sales records associated with it.\n\nDo you want to proceed?",
+        confirmText: "Proceed",
+        cancelText: "Cancel",
+        danger: true,
+      });
+      if (!confirmed) {
+        $("#status-value").value = quotation.status;
+        return;
+      }
+    }
     try {
-      quotation.status = (await api.patch(`/quotations/${quotation.id}/status`, { status: $("#status-value").value })).status;
+      const payload = { status: newStatus };
+      if (quotation.status === "Ordered" && newStatus !== "Ordered") payload.confirmed = true;
+      quotation.status = (await api.patch(`/quotations/${quotation.id}/status`, payload)).status;
     } catch (error) {
       reportError(error);
       return;

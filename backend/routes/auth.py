@@ -4,14 +4,16 @@ import secrets
 import threading
 import time
 import math
+import unicodedata
 from datetime import datetime, timedelta, timezone
 
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, current_app, g, jsonify, request
 
 from db import get_db, now_str
 from security import (EMAIL_RE, RESTRICTED_MESSAGE, MailError, access_of, body, current_user, fail,
                       hash_password, log, make_token, public_user, require, s, send_mail, session_timeout_minutes,
-                      throttle_check, throttle_clear, throttle_fail, verify_password)
+                      login_throttle_check, login_throttle_clear, login_throttle_fail,
+                      revoke_token, throttle_check, throttle_clear, throttle_fail, verify_password)
 
 bp = Blueprint("auth", __name__, url_prefix="/api")
 
@@ -28,13 +30,25 @@ def login():
     if not account or not password:
         fail("Please enter your account and password.")
     key = (request.remote_addr, account.lower())
-    throttle_check(key)
+    login_throttle_check(key)
 
     user = _find_user(account)
     if not user or not verify_password(user["password_hash"], password):
-        throttle_fail(key)
-        fail("Incorrect account or password.", 401)
-    throttle_clear(key)
+        result = login_throttle_fail(key)
+        if result["locked"]:
+            minutes = result["retryAfter"] // 60
+            fail(
+                f"Too many failed attempts. Try again in {minutes} minute(s).",
+                429,
+                retryAfter=result["retryAfter"],
+                attemptsRemaining=0,
+            )
+        fail(
+            "Incorrect account or password.",
+            401,
+            attemptsRemaining=result["attemptsRemaining"],
+        )
+    login_throttle_clear(key)
 
     if user["role"] != "admin" and not any(access_of(user).values()):
         # Only reveal this once the password was right.
@@ -59,6 +73,7 @@ def me():
 @require()
 def logout():
     user = current_user()
+    revoke_token(g.auth_token_data)
     log("Logout", "Administration", f"{user['name'] or user['email']} signed out.")
     return jsonify(ok=True)
 
@@ -256,6 +271,14 @@ def change_password():
         fail("Use at least 8 characters.")
     if new == current:
         fail("Choose a different password from the current one.")
+    if me_row.get("must_change"):
+        categories = [unicodedata.category(char) for char in new]
+        if "Lu" not in categories:
+            fail("Include at least one uppercase letter.")
+        if "Nd" not in categories:
+            fail("Include at least one number.")
+        if not any(category[0] in ("P", "S") for category in categories):
+            fail("Include at least one special symbol.")
     db = get_db()
     if not me_row.get("must_change"):
         code = s(data, "code")

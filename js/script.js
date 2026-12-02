@@ -137,6 +137,34 @@
     const message = $("#form-message");
     const submit = $("#sign-in");
     const STORAGE_KEY = "colorways.account";
+    let loginLockTimer = null;
+
+    function formatCountdown(seconds) {
+      const safeSeconds = Math.max(0, Number(seconds) || 0);
+      const minutes = Math.floor(safeSeconds / 60);
+      const remainder = safeSeconds % 60;
+      return `${minutes}:${String(remainder).padStart(2, "0")}`;
+    }
+
+    function startLoginLock(seconds) {
+      if (loginLockTimer) window.clearInterval(loginLockTimer);
+      let remaining = Math.max(1, Number(seconds) || 1);
+      setBusy(submit, false);
+      submit.disabled = true;
+      showMessage(message, `Too many failed attempts. Try again in ${formatCountdown(remaining)}.`, "error");
+      loginLockTimer = window.setInterval(() => {
+        remaining -= 1;
+        if (remaining <= 0) {
+          window.clearInterval(loginLockTimer);
+          loginLockTimer = null;
+          setBusy(submit, false);
+          hideMessage(message);
+          password.focus();
+          return;
+        }
+        showMessage(message, `Too many failed attempts. Try again in ${formatCountdown(remaining)}.`, "error");
+      }, 1000);
+    }
 
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
@@ -169,6 +197,9 @@
         window.location.href = window.ColorwaysAuth.homeFor(window.ColorwaysAuth.session());
       } catch (error) {
         showMessage(message, error.message || "Unable to sign in. Please try again.", "error");
+        if (error.status === 429 && error.data && error.data.retryAfter) {
+          startLoginLock(error.data.retryAfter);
+        }
         if (error.restricted) {
           showRestrictedPopup(() => account.focus());
         } else {
@@ -176,7 +207,10 @@
           password.select();
         }
       } finally {
-        if (!redirecting) setBusy(submit, false);
+        if (!redirecting) {
+          if (!loginLockTimer) setBusy(submit, false);
+          else submit.disabled = true;
+        }
       }
     });
 

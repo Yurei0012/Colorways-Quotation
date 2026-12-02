@@ -1,8 +1,10 @@
 """Passwords, login tokens, access checks, activity log and small helpers shared by every route."""
 import base64
 import hashlib
+import secrets
 import re
 import json
+import math
 import time
 import urllib.error
 import urllib.request
@@ -10,13 +12,15 @@ from datetime import datetime, timezone
 from functools import wraps
 
 from flask import current_app, g, jsonify, request
-from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+from itsdangerous import BadData, URLSafeTimedSerializer
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from db import get_db, iso, now_str
 
 ACCESS_KEYS = ["quotation", "inventory", "saved", "clients", "settings"]
 EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+TOKEN_JTI_RE = re.compile(r"^[A-Za-z0-9_-]{32}$")
+TOKEN_FINGERPRINT_RE = re.compile(r"^[a-f0-9]{10}$")
 RESTRICTED_MESSAGE = "Your account is restricted to all access. Please contact an administrator."
 STATUSES = ["Pending", "Ordered", "Sent", "Cancelled"]
 
@@ -73,20 +77,57 @@ def _fingerprint(password_hash):
 
 
 def make_token(user_row):
-    return _serializer().dumps({"uid": user_row["id"], "pv": _fingerprint(user_row["password_hash"])})
+    return _serializer().dumps({
+        "uid": user_row["id"],
+        "pv": _fingerprint(user_row["password_hash"]),
+        "jti": secrets.token_urlsafe(24),
+        "exp": int(time.time()) + current_app.config["TOKEN_MAX_AGE"],
+        "sv": user_row["session_version"],
+    })
+
+
+def _valid_token_data(data):
+    if not isinstance(data, dict):
+        return False
+    user_id, token_id = data.get("uid"), data.get("jti")
+    expiry, fingerprint, session_version = data.get("exp"), data.get("pv"), data.get("sv")
+    now = int(time.time())
+    return (
+        type(user_id) is int and user_id > 0
+        and isinstance(token_id, str) and TOKEN_JTI_RE.fullmatch(token_id) is not None
+        and type(expiry) is int and now < expiry <= now + current_app.config["TOKEN_MAX_AGE"]
+        and isinstance(fingerprint, str) and TOKEN_FINGERPRINT_RE.fullmatch(fingerprint) is not None
+        and type(session_version) is int and session_version >= 0
+    )
 
 
 def read_token(token):
     try:
-        return _serializer().loads(token, max_age=current_app.config["TOKEN_MAX_AGE"])
-    except (BadSignature, SignatureExpired):
+        data = _serializer().loads(token, max_age=current_app.config["TOKEN_MAX_AGE"])
+        return data if _valid_token_data(data) else None
+    except BadData:
         return None
+
+
+def revoke_token(token_data):
+    if not _valid_token_data(token_data):
+        fail("Your session has expired. Please sign in again.", 401)
+    db = get_db()
+    db.run("DELETE FROM revoked_tokens WHERE expires_at <= %s", (now_str(),))
+    expires_at = datetime.fromtimestamp(token_data["exp"], timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    db.run(
+        "INSERT INTO revoked_tokens (token_id, expires_at, revoked_at) VALUES (%s, %s, %s)",
+        (token_data["jti"], expires_at, now_str()),
+    )
 
 
 # ---------------------------------------------------------------- login throttling (per process)
 
 _failures = {}
 MAX_FAILS, LOCK_SECONDS = 5, 300
+LOGIN_ATTEMPTS_PER_LOCK = 3
+LOGIN_LOCK_SECONDS = (300, 600, 1800)
+_login_failures = {}
 
 
 def throttle_check(key):
@@ -104,6 +145,47 @@ def throttle_fail(key):
 
 def throttle_clear(key):
     _failures.pop(key, None)
+
+
+def login_throttle_check(key):
+    entry = _login_failures.get(key)
+    if not entry:
+        return
+    count, until, tier = entry
+    now = time.time()
+    if now < until:
+        remaining = max(1, math.ceil(until - now))
+        fail(
+            f"Too many failed attempts. Try again in {remaining // 60 + (1 if remaining % 60 else 0)} minute(s).",
+            429,
+            retryAfter=remaining,
+        )
+    if count == 0 and now >= until:
+        _login_failures[key] = (0, 0, tier)
+
+
+def login_throttle_fail(key):
+    now = time.time()
+    count, until, tier = _login_failures.get(key, (0, 0, 0))
+    if until and now >= until:
+        count, until = 0, 0
+
+    count += 1
+    if count >= LOGIN_ATTEMPTS_PER_LOCK:
+        tier = min(tier + 1, len(LOGIN_LOCK_SECONDS))
+        seconds = LOGIN_LOCK_SECONDS[tier - 1]
+        _login_failures[key] = (0, now + seconds, tier)
+        return {"locked": True, "retryAfter": seconds, "attemptsRemaining": 0}
+
+    _login_failures[key] = (count, until, tier)
+    return {
+        "locked": False,
+        "attemptsRemaining": LOGIN_ATTEMPTS_PER_LOCK - count,
+    }
+
+
+def login_throttle_clear(key):
+    _login_failures.pop(key, None)
 
 
 # ---------------------------------------------------------------- users
@@ -173,9 +255,17 @@ def authenticate_request():
     data = read_token(header[7:].strip())
     if not data:
         fail("Your session has expired. Please sign in again.", 401)
+    if get_db().one(
+        "SELECT token_id FROM revoked_tokens WHERE token_id = %s AND expires_at > %s",
+        (data["jti"], now_str()),
+    ):
+        fail("Your session has expired. Please sign in again.", 401)
     row = get_db().one("SELECT * FROM users WHERE id = %s", (data.get("uid"),))
     if not row or _fingerprint(row["password_hash"]) != data.get("pv"):
         fail("Please sign in again.", 401)
+    if row["session_version"] != data["sv"]:
+        fail("Your session has expired. Please sign in again.", 401)
+    g.auth_token_data = data
     if row["role"] != "admin" and not any(row[f"access_{k}"] for k in ACCESS_KEYS):
         fail(RESTRICTED_MESSAGE, 403, restricted=True)
 

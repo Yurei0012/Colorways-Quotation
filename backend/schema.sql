@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_enc TEXT NULL,
   must_change TINYINT NOT NULL DEFAULT 0,
   last_seen DATETIME NULL,
+  session_version INT NOT NULL DEFAULT 0,
   access_quotation TINYINT NOT NULL DEFAULT 0,
   access_inventory TINYINT NOT NULL DEFAULT 0,
   access_saved TINYINT NOT NULL DEFAULT 0,
@@ -176,6 +177,12 @@ CREATE TABLE IF NOT EXISTS password_resets (
   created_at DATETIME NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS revoked_tokens (
+  token_id VARCHAR(64) NOT NULL PRIMARY KEY,
+  expires_at DATETIME NOT NULL,
+  revoked_at DATETIME NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS archive (
   id INT AUTO_INCREMENT PRIMARY KEY,
   entity_type VARCHAR(30) NOT NULL,
@@ -199,3 +206,5 @@ CREATE INDEX idx_logs_at ON activity_logs (logged_at);
 CREATE INDEX idx_archive_type ON archive (entity_type);
 
 CREATE INDEX idx_notifications_user ON notifications (user_id, read_at);
+
+CREATE INDEX idx_revoked_tokens_expiry ON revoked_tokens (expires_at);

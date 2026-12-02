@@ -97,7 +97,7 @@
         <div class="modal__body confirm-dialog__body">
           <span class="confirm-dialog__icon${opts.danger ? " is-danger" : ""}" aria-hidden="true">${icon(opts.danger ? "trash" : "shield", 22)}</span>
           <h2 id="confirm-dialog-title">${escapeHtml(opts.title || "Please confirm")}</h2>
-          <p class="modal__lead">${escapeHtml(opts.message || "Are you sure you want to continue?")}</p>
+          <p class="modal__lead">${escapeHtml(opts.message || "Are you sure you want to continue?").replace(/\n/g, "<br>")}</p>
         </div>
         <div class="modal__foot">
           <button class="button button--ghost" type="button" data-confirm-cancel>${escapeHtml(opts.cancelText || "Cancel")}</button>

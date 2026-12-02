@@ -1,5 +1,6 @@
 """API tests. Run:  python tests/test_api.py   (uses an in-memory SQLite database, no MySQL needed)"""
 import os, sys, tempfile
+from unittest.mock import patch
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from app import create_app
 import security
@@ -7,6 +8,8 @@ import security
 app = create_app({"DB_ENGINE": "sqlite", "SQLITE_PATH": ":memory:", "SECRET_KEY": "test", "MAIL_ENABLED": False,
                   "ADMIN_PASSWORD": "test-only-admin-password"})
 c = app.test_client()
+from routes.quotations import _quotation_email_html
+
 fails = []
 
 def check(name, cond, extra=""):
@@ -25,10 +28,91 @@ check("admin login", s == 200 and d["user"]["role"] == "admin"); A = d["token"]
 check("login by email works too", call("post", "/auth/login", json={"account": "imabnome@gmail.com", "password": "test-only-admin-password"})[0] == 200)
 check("no token -> 401", call("get", "/clients")[0] == 401)
 check("garbage token -> 401", call("get", "/clients", "abc")[0] == 401)
+logout_token = call("post", "/auth/login", json={
+    "account": "Admin", "password": "test-only-admin-password",
+})[1]["token"]
+with app.app_context():
+    admin_row = security.get_db().one("SELECT * FROM users WHERE role = %s", ("admin",))
+    admin_claims = {
+        "uid": admin_row["id"],
+        "pv": security._fingerprint(admin_row["password_hash"]),
+        "exp": int(security.time.time()) + app.config["TOKEN_MAX_AGE"],
+        "sv": admin_row["session_version"],
+    }
+    token_a_claims = security.read_token(A)
+    token_b_claims = security.read_token(logout_token)
+    legacy_token = security._serializer().dumps(admin_claims)
+    prior_version_claims = {**admin_claims, "jti": security.secrets.token_urlsafe(24)}
+    prior_version_claims.pop("sv")
+    prior_version_token = security._serializer().dumps(prior_version_claims)
+    empty_jti_token = security._serializer().dumps({**admin_claims, "jti": ""})
+    malformed_jti_token = security._serializer().dumps({**admin_claims, "jti": "not-a-random-token"})
+    invalid_uid_token = security._serializer().dumps({
+        **admin_claims, "uid": str(admin_row["id"]), "jti": security.secrets.token_urlsafe(24),
+    })
+    expired_token = security._serializer().dumps({
+        **admin_claims, "jti": security.secrets.token_urlsafe(24),
+        "exp": int(security.time.time()) - 1,
+    })
+check("separate login sessions receive distinct token IDs",
+      token_a_claims["jti"] != token_b_claims["jti"])
+check("new token IDs have the required format",
+      security.TOKEN_JTI_RE.fullmatch(token_a_claims["jti"]) is not None)
+check("legacy token without jti is rejected", call("get", "/auth/me", legacy_token)[0] == 401)
+check("pre-version token is rejected", call("get", "/auth/me", prior_version_token)[0] == 401)
+check("empty jti is rejected", call("get", "/auth/me", empty_jti_token)[0] == 401)
+check("malformed jti is rejected", call("get", "/auth/me", malformed_jti_token)[0] == 401)
+check("invalid user ID claim is rejected", call("get", "/auth/me", invalid_uid_token)[0] == 401)
+check("expired token claim is rejected", call("get", "/auth/me", expired_token)[0] == 401)
+check("invalid token signature is rejected", call("get", "/auth/me", A + "tampered")[0] == 401)
+logout_status = call("post", "/auth/logout", logout_token)[0]
+check("logout revokes the active token",
+      logout_status == 200 and call("get", "/auth/me", logout_token)[0] == 401)
+with app.app_context():
+    stored_revocation = security.get_db().one(
+        "SELECT expires_at FROM revoked_tokens WHERE token_id = %s", (token_b_claims["jti"],))
+check("logout keeps the revocation record until token expiry", stored_revocation is not None)
+with app.app_context():
+    security.get_db().run(
+        "INSERT INTO revoked_tokens (token_id, expires_at, revoked_at) VALUES (%s, %s, %s)",
+        ("a" * 32, "2000-01-01 00:00:00", "2000-01-01 00:00:00"),
+    )
+    security.get_db().commit()
+cleanup_token = call("post", "/auth/login", json={
+    "account": "Admin", "password": "test-only-admin-password",
+})[1]["token"]
+call("post", "/auth/logout", cleanup_token)
+with app.app_context():
+    expired_revocation = security.get_db().one(
+        "SELECT token_id FROM revoked_tokens WHERE token_id = %s", ("a" * 32,))
+check("expired revocation records are cleaned up on logout", expired_revocation is None)
+check("logging out one session leaves the other active", call("get", "/auth/me", A)[0] == 200)
+from db import Conn
+original_conn_run = Conn.run
+
+def fail_revocation_insert(conn, sql, params=()):
+    if sql.lstrip().upper().startswith("INSERT INTO REVOKED_TOKENS"):
+        raise RuntimeError("revocation storage unavailable")
+    return original_conn_run(conn, sql, params)
+
+with patch("db.Conn.run", new=fail_revocation_insert):
+    failed_logout_status = call("post", "/auth/logout", A)[0]
+check("revocation storage failure is not reported as logout success", failed_logout_status == 500)
+malicious_email = _quotation_email_html({
+    "client": "<img src=x>", "quotationNo": "<script>", "date": "<b>", "validUntil": "<i>",
+    "items": [{"qty": 1, "uom": "<svg>", "name": "<img onerror=x>", "unitPrice": 1, "amount": 1}],
+    "total": 1,
+}, "<img src=x onerror=alert(1)>")
+check("quotation email escapes user-provided HTML",
+      "&lt;img src=x onerror=alert(1)&gt;" in malicious_email
+      and "&lt;script&gt;" in malicious_email and "&lt;svg&gt;" in malicious_email
+      and all(tag not in malicious_email for tag in ("<img", "<script", "<svg", "<i>")))
 with app.app_context():
     from db import get_db
     check("exactly one admin", len(get_db().all("SELECT id FROM users WHERE role='admin'")) == 1)
     check("only the admin exists", get_db().one("SELECT COUNT(*) AS n FROM users")["n"] == 1)
+    check("revocation expiry index exists",
+          "idx_revoked_tokens_expiry" in {r["name"] for r in get_db().all("PRAGMA index_list(revoked_tokens)")})
     check("password is hashed", get_db().one("SELECT password_hash FROM users")["password_hash"] != "test-only-admin-password")
     check("reversible password column is retained",
           "password_enc" in {r["name"] for r in get_db().all("PRAGMA table_info(users)")})
@@ -49,10 +133,18 @@ s, d = call("post", "/auth/login", json={"account": "nobody@x.com", "password": 
 check("employee with no access is restricted (403)", s == 403 and d.get("restricted"))
 s, d = call("post", "/auth/login", json={"account": "maria@x.com", "password": TEMP})
 check("employee login with temp password", s == 200 and d["user"]["mustChange"] is True); M = d["token"]
+FORCED_PASSWORD = "FirstPassword1!"
 check("settings travel with login", d["settings"]["sessionTimeout"] == 30)
 check("must-change blocks the API", call("get", "/clients", M)[0] == 403 and call("get", "/clients", M)[1].get("mustChange"))
 check("must-change still allows /auth/me", call("get", "/auth/me", M)[0] == 200)
-s, d = call("post", "/profile/password", M, json={"current": TEMP, "password": "password1"}); check("forced password change", s == 200)
+for requirement, candidate in (
+    ("uppercase letter", "lowercase1!"),
+    ("number", "NoNumber!"),
+    ("special symbol", "NoSymbol1"),
+):
+    status = call("post", "/profile/password", M, json={"current": TEMP, "password": candidate})[0]
+    check(f"forced password requires {requirement}", status == 400)
+s, d = call("post", "/profile/password", M, json={"current": TEMP, "password": FORCED_PASSWORD}); check("forced password change", s == 200)
 M = d["token"]; check("works after changing", call("get", "/clients", M)[0] == 200)
 check("employee cannot list employees", call("get", "/employees", M)[0] == 403)
 check("employee cannot open archive", call("get", "/archive", M)[0] == 403)
@@ -64,15 +156,26 @@ check("employee cannot change session timeout", call("put", "/settings/session",
 check("employee password reveal endpoint is gone", call("get", f"/employees/{E}/password", A)[0] == 404)
 s, d = call("post", f"/employees/{E}/password-reset", A)
 RESET_TEMP = d.get("tempPassword", "")
+RESET_PASSWORD = "ResetPassword2@"
 check("admin-triggered reset creates a temporary password", s == 200 and len(RESET_TEMP) == 10 and d["emailStatus"] == "console")
-check("admin reset invalidates existing employee password", call("post", "/auth/login", json={"account": "maria@x.com", "password": "password1"})[0] == 401)
+check("admin reset invalidates existing employee password", call("post", "/auth/login", json={"account": "maria@x.com", "password": FORCED_PASSWORD})[0] == 401)
 s, d = call("post", "/auth/login", json={"account": "maria@x.com", "password": RESET_TEMP})
 check("employee can sign in with reset password and must change it", s == 200 and d["user"]["mustChange"])
 M = d["token"]
-s, d = call("post", "/profile/password", M, json={"current": RESET_TEMP, "password": "password1"})
+s, d = call("post", "/profile/password", M, json={"current": RESET_TEMP, "password": RESET_PASSWORD})
 check("employee can complete forced password change after reset", s == 200)
 M = d["token"]
 check("grant access", call("put", f"/employees/{E}/access", A, json={"access": {"quotation": True, "saved": True, "clients": True}})[0] == 200)
+check("disabling all employee access invalidates existing sessions",
+      call("put", f"/employees/{E}/access", A, json={"access": {}})[0] == 200
+      and call("get", "/auth/me", M)[0] == 401)
+check("restoring access does not restore the old session",
+      call("put", f"/employees/{E}/access", A,
+           json={"access": {"quotation": True, "saved": True, "clients": True}})[0] == 200
+      and call("get", "/auth/me", M)[0] == 401)
+s, d = call("post", "/auth/login", json={"account": "maria@x.com", "password": RESET_PASSWORD})
+check("employee can start a fresh session after access is restored", s == 200)
+M = d["token"]
 check("remove ALL access locks the live token out", (call("put", f"/employees/{NOBODY}/access", A, json={"access": {}})[0] == 200))
 
 # ---- suppliers / inventory
@@ -193,7 +296,10 @@ check("sales date filter excludes out-of-range quotations",
 check("sales rejects invalid calendar dates", call("get", "/sales?from=2026-02-30", A)[0] == 400)
 sales_pdf = c.get("/api/sales/pdf", headers={"Authorization": f"Bearer {A}"})
 check("sales report PDF downloads", sales_pdf.status_code == 200 and sales_pdf.data[:5] == b"%PDF-")
-check("sales report status can be reset", call("patch", f"/quotations/{Q['id']}/status", A, json={"status": "Pending"})[0] == 200)
+check("changing an Ordered quotation requires confirmation",
+      call("patch", f"/quotations/{Q['id']}/status", A, json={"status": "Pending"})[0] == 409)
+check("confirmed status change resets the Ordered quotation",
+      call("patch", f"/quotations/{Q['id']}/status", A, json={"status": "Pending", "confirmed": True})[0] == 200)
 s, restored_inventory = call("get", "/inventory", A)
 check("leaving Ordered restores inventory",
       s == 200 and {item["id"]: item["stock"] for item in restored_inventory["items"]} == {I1["id"]: 3, I2["id"]: 24})
@@ -246,7 +352,7 @@ s, requester_login = call("post", "/auth/login", json={"account": "requester@x.c
 check("approval requester signs in", s == 200 and requester_login["user"]["mustChange"])
 s, requester_password_change = call(
     "post", "/profile/password", requester_login["token"],
-    json={"current": requester_password, "password": "requester123"},
+    json={"current": requester_password, "password": "RequesterPass1!"},
 )
 check("approval requester sets password", s == 200)
 R = requester_password_change["token"]
@@ -286,7 +392,7 @@ check("update preset", call("put", f"/presets/{P['id']}", M, json={"name": "Mont
 # ---- profile / password / footer / logs / backup
 check("profile email clash", call("put", "/profile", M, json={"name": "M", "email": "imabnome@gmail.com"})[0] == 409)
 check("profile update needs a code", call("put", "/profile", M, json={"name": "Maria S", "email": "maria.s@x.com"})[0] == 400)
-from unittest.mock import patch
+
 with patch("routes.auth.send_mail", return_value="sent"):
     profile_send_status = call("post", "/profile/send-code", M)[0]
 check("profile code is e-mailed", profile_send_status == 200)
@@ -300,11 +406,11 @@ with app.app_context():
     get_db().commit()
 check("personal-details code cannot change password",
       call("post", "/profile/password", M,
-           json={"current": "password1", "password": "newpassword1", "code": "123456"})[0] == 400)
+           json={"current": RESET_PASSWORD, "password": "newpassword1", "code": "123456"})[0] == 400)
 s, d = call("put", "/profile", M, json={"name": "Maria S", "email": "maria.s@x.com", "code": "123456"})
 check("profile update", s == 200, d)
 check("profile code is single-use", call("put", "/profile", M, json={"name": "Maria T", "email": "maria.s@x.com", "code": "123456"})[0] == 400)
-check("employee can sign in with new email", call("post", "/auth/login", json={"account": "maria.s@x.com", "password": "password1"})[0] == 200)
+check("employee can sign in with new email", call("post", "/auth/login", json={"account": "maria.s@x.com", "password": RESET_PASSWORD})[0] == 200)
 check("wrong current password", call("post", "/profile/password", M, json={"current": "bad", "password": "newpassword1"})[0] == 400)
 with patch("routes.auth.send_mail", return_value="sent"):
     password_send_status = call("post", "/profile/password/send-code", M)[0]
@@ -319,9 +425,9 @@ with app.app_context():
 check("password code cannot update personal details",
       call("put", "/profile", M,
            json={"name": "Maria T", "email": "maria.s@x.com", "code": "654321"})[0] == 400)
-check("password change rejects a missing code", call("post", "/profile/password", M, json={"current": "password1", "password": "newpassword1"})[0] == 400)
-check("password change rejects an invalid code", call("post", "/profile/password", M, json={"current": "password1", "password": "newpassword1", "code": "000000"})[0] == 400)
-s, d = call("post", "/profile/password", M, json={"current": "password1", "password": "newpassword1", "code": "654321"}); check("change password with valid code", s == 200)
+check("password change rejects a missing code", call("post", "/profile/password", M, json={"current": RESET_PASSWORD, "password": "newpassword1"})[0] == 400)
+check("password change rejects an invalid code", call("post", "/profile/password", M, json={"current": RESET_PASSWORD, "password": "newpassword1", "code": "000000"})[0] == 400)
+s, d = call("post", "/profile/password", M, json={"current": RESET_PASSWORD, "password": "newpassword1", "code": "654321"}); check("change password with valid code", s == 200)
 check("old token is dead after password change", call("get", "/auth/me", M)[0] == 401)
 M = d["token"]; check("fresh token works", call("get", "/auth/me", M)[0] == 200)
 check("footer: employee cannot write", call("put", "/settings/footer", M, json={"text": "x"})[0] == 403)
@@ -371,6 +477,8 @@ ids = {e["type"]: e["id"] for e in d["entries"]}
 for kind in ("category", "client", "quotation", "inventory", "employee", "preset", "supplier"):
     s, r = call("post", f"/archive/{ids[kind]}/restore", A); check(f"restore {kind}", s == 200, r)
 check("restored employee can log in again with same password", call("post", "/auth/login", json={"account": "maria.s@x.com", "password": "newpassword1"})[0] == 200)
+check("restoring an archived employee does not restore the previous session",
+      call("get", "/auth/me", M)[0] == 401)
 check("restored supplier is back", any(x["name"] == "Temp Supplier" for x in call("get", "/suppliers", A)[1]["suppliers"]))
 check("restored category is back", any(x["name"] == "Specialty Paper" for x in call("get", "/inventory/categories", A)[1]["categories"]))
 s, d = call("get", "/quotations", A); rq = [x for x in d["quotations"] if x["id"] == Q["id"]][0]
@@ -414,6 +522,36 @@ check("forgot: wrong code", call("post", "/auth/forgot/reset", json={"email": "i
 check("forgot: right code resets", call("post", "/auth/forgot/reset", json={"email": "imabnome@gmail.com", "code": code, "password": "brandnew123"})[0] == 200)
 check("forgot: code can't be reused", call("post", "/auth/forgot/reset", json={"email": "imabnome@gmail.com", "code": code, "password": "another12345"})[0] == 400)
 check("forgot: new password works", call("post", "/auth/login", json={"account": "Admin", "password": "brandnew123"})[0] == 200)
+
+# ---- escalating login lockouts
+real_time = security.time.time
+now = real_time()
+security.time.time = lambda: now
+try:
+    for attempt in range(3):
+        s, d = call("post", "/auth/login", json={"account": "LockTest", "password": "wrong"})
+        check(f"login failure {attempt + 1}/5-minute tier", s == (429 if attempt == 2 else 401),
+              f"status={s}, data={d}")
+    if d.get("retryAfter") != 300:
+        check("login first lock lasts 5 minutes", False, str(d))
+
+    now += 301
+    for attempt in range(3):
+        s, d = call("post", "/auth/login", json={"account": "LockTest", "password": "wrong"})
+        check(f"login second tier failure {attempt + 1}", s == (429 if attempt == 2 else 401),
+              f"status={s}, data={d}")
+    if d.get("retryAfter") != 600:
+        check("login second lock lasts 10 minutes", False, str(d))
+
+    now += 601
+    for attempt in range(3):
+        s, d = call("post", "/auth/login", json={"account": "LockTest", "password": "wrong"})
+        check(f"login third tier failure {attempt + 1}", s == (429 if attempt == 2 else 401),
+              f"status={s}, data={d}")
+    if d.get("retryAfter") != 1800:
+        check("login third lock lasts 30 minutes", False, str(d))
+finally:
+    security.time.time = real_time
 
 # ---- misc
 check("CORS header for Live Server origin", c.options("/api/clients", headers={"Origin": "http://127.0.0.1:5500", "Access-Control-Request-Method": "GET"}).headers.get("Access-Control-Allow-Origin") == "http://127.0.0.1:5500")

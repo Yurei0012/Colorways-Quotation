@@ -37,14 +37,15 @@ How it fits together: **Apache (XAMPP)** serves the PHP pages → the pages' Jav
    `ADMIN_ACCOUNT`, `ADMIN_EMAIL`, and a unique `ADMIN_PASSWORD` (at least 12 characters). Administrator bootstrap
    credentials are required only when the database has no administrator; existing administrator credentials are never
    overwritten on restart. Do not use the documented development login in production.
+7. Keep populated `backend/.env` files out of version control and outside public hosting. If credentials or secrets
+   were ever committed, rotate them; removing the file from tracking does not erase it from Git history.
 
 ## Every time
 1. XAMPP: Apache + MySQL running.
 2. Open a terminal in this project's `backend` folder and run `python app.py`; leave it running. This sales-enabled copy
    uses port 5001 so it does not replace another Colorways API.
-3. Open `http://localhost/Colorways-Sales/index.html` in a browser. In this workspace, XAMPP's `Colorways-Sales`
-   directory points to this project; the existing `http://localhost/Colorways` install is left unchanged.
-   VS Code Live Server redirects to the Apache URL because Live Server does not execute PHP.
+3. Open `http://localhost/Colorways99.9/Colorways-Quotation/index.html` in a browser.
+   VS Code Live Server redirects to that Apache URL because Live Server does not execute PHP.
    Before first startup, configure `ADMIN_ACCOUNT`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` in `backend/.env` for a fresh
    installation. Existing administrator accounts keep their current passwords.
 

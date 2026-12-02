@@ -144,6 +144,38 @@ with tempfile.TemporaryDirectory() as folder:
           archive_payload["password_enc"] == "legacy-encrypted-copy")
     raw.close()
 
+    session_migration_path = os.path.join(folder, "session-migration.db")
+    raw = sqlite3.connect(session_migration_path)
+    raw.execute(
+        "CREATE TABLE users ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, role VARCHAR(20) NOT NULL, account VARCHAR(190) NOT NULL UNIQUE, "
+        "name VARCHAR(120) NOT NULL DEFAULT '', email VARCHAR(190) NOT NULL UNIQUE, password_hash VARCHAR(255) NOT NULL, "
+        "password_enc TEXT NULL, must_change TINYINT NOT NULL DEFAULT 0, last_seen DATETIME NULL, "
+        "access_quotation TINYINT NOT NULL DEFAULT 0, access_inventory TINYINT NOT NULL DEFAULT 0, "
+        "access_saved TINYINT NOT NULL DEFAULT 0, access_clients TINYINT NOT NULL DEFAULT 0, "
+        "access_settings TINYINT NOT NULL DEFAULT 0, created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL)"
+    )
+    raw.execute(
+        "INSERT INTO users (role, account, name, email, password_hash, created_at, updated_at) "
+        "VALUES ('admin', 'Legacy Admin', 'Legacy Admin', 'legacy-admin@x.test', 'preserved-hash', "
+        "'2026-01-01 00:00:00', '2026-01-01 00:00:00')"
+    )
+    raw.commit()
+    raw.close()
+    session_migration_config = {
+        "DB_ENGINE": "sqlite", "SQLITE_PATH": session_migration_path, "SECRET_KEY": "session-migration-test",
+        "MAIL_ENABLED": False, "ADMIN_PASSWORD": "unused-bootstrap-password",
+    }
+    create_app(session_migration_config)
+    raw = sqlite3.connect(session_migration_path)
+    migrated_session_version = raw.execute(
+        "SELECT session_version FROM users WHERE email = 'legacy-admin@x.test'"
+    ).fetchone()[0]
+    preserved_user_count = raw.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+    check("existing users receive a default session version", migrated_session_version == 0)
+    check("session version migration preserves the existing account", preserved_user_count == 1)
+    raw.close()
+
     restart_path = os.path.join(folder, "restart.db")
     first = {"DB_ENGINE": "sqlite", "SQLITE_PATH": restart_path, "SECRET_KEY": "restart-test",
              "ADMIN_PASSWORD": "initial-admin-password"}

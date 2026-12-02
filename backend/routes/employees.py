@@ -111,8 +111,10 @@ def set_access(emp_id):
     db = get_db()
     row = _employee(db, emp_id)
     access = _access(body())
+    invalidating = any(row[f"access_{key}"] for key in ACCESS_KEYS) and not any(access.values())
     db.run("UPDATE users SET access_quotation=%s, access_inventory=%s, access_saved=%s, access_clients=%s, "
-           "access_settings=%s, updated_at=%s WHERE id=%s", (*[int(access[k]) for k in ACCESS_KEYS], now_str(), row["id"]))
+           "access_settings=%s, session_version=session_version + %s, updated_at=%s WHERE id=%s",
+           (*[int(access[k]) for k in ACCESS_KEYS], int(invalidating), now_str(), row["id"]))
     log("Updated Access", "Administration", f"Updated workspace edit access for {row['name']}.")
     granted = ", ".join(key for key in ACCESS_KEYS if access[key]) or "none (restricted)"
     notify("employee", f"Workspace access updated: {row['name']}",
@@ -151,6 +153,9 @@ def reset_employee_password(emp_id):
 def delete(emp_id):
     db = get_db()
     row = _employee(db, emp_id)
+    db.run("UPDATE users SET session_version = session_version + 1, updated_at = %s WHERE id = %s",
+           (now_str(), row["id"]))
+    row = db.one("SELECT * FROM users WHERE id = %s", (row["id"],))
     archive.add("employee", row["id"], row["name"] or row["email"], row["email"], row)
     db.run("DELETE FROM users WHERE id = %s", (row["id"],))
     db.run("DELETE FROM password_resets WHERE user_id = %s", (row["id"],))
@@ -164,4 +169,4 @@ def restore(db, p):
         raise IntegrityError("email in use")
     insert_row(db, "users", p, ["id", "role", "account", "name", "email", "password_hash", "must_change",
                                 "access_quotation", "access_inventory", "access_saved", "access_clients", "access_settings",
-                                "created_at", "updated_at"])
+                                "session_version", "created_at", "updated_at"])

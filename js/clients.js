@@ -10,9 +10,9 @@
   const tbody = $("#client-rows");
   const search = $("#search");
   const count = $("#count");
-  const editDialog = $("#edit-dialog");
   const editForm = $("#edit-form");
   const deleteDialog = $("#delete-dialog");
+  const cancelEdit = $("#cancel-edit");
 
   const fields = {
     company: $("#c-company"),
@@ -27,7 +27,7 @@
   };
 
   let query = "";
-  let editing = null;        // id of the client in the dialog (null = adding a new one)
+  let editing = null;        // id of the client being edited (null = adding a new one)
   let pendingDelete = null;  // id of the client waiting for delete confirmation
 
   const text = (value) => String(value ?? "").trim();
@@ -102,7 +102,7 @@
     } else {
       const message = !loaded ? "Loading clients…" : clients.length
         ? `No clients match “${query.trim()}”.`
-        : "No clients yet. Add one from the Quotation page.";
+        : "No clients yet. Add one using the form.";
       tbody.innerHTML = `<tr><td class="empty" colspan="13">${escapeHtml(message)}</td></tr>`;
     }
 
@@ -126,27 +126,28 @@
 
   /* ---------- Edit ---------- */
 
-  function openEdit(client) {
+  function openEdit(client, focus = true) {
     editing = client ? client.id : null;
     $("#edit-title").textContent = client ? "Edit client" : "Add client";
     $("#edit-lead").textContent = client
       ? "Items purchased and the quotation count update on their own."
       : "The Company ID is assigned automatically. People at the same company share one Company ID.";
-    $("#edit-save").textContent = client ? "Save changes" : "Add client";
+    $("#edit-save").innerHTML = `${client ? icon("check", 14) : icon("plus", 14)} ${client ? "Save changes" : "Add client"}`;
+    cancelEdit.hidden = !client;
     $("#c-code").value = client ? text(client.companyCode) : "";
     $("#c-count").value = String(client ? Number(client.quotations) || 0 : 0);
     Object.entries(fields).forEach(([key, input]) => {
       input.value = client ? text(client[key]) : "";
       fieldError(input, "");
     });
-    editDialog.showModal();
-    (client ? fields.name : fields.company).focus();
+    if (focus) {
+      (client ? fields.name : fields.company).focus();
+      $("#edit-title").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
   }
 
-  $("#add-client").addEventListener("click", () => {
-    if (!canModify()) return refuse();
-    openEdit(null);
-  });
+  cancelEdit.addEventListener("click", () => openEdit(null, false));
+  openEdit(null, false);
 
   editForm.addEventListener("input", (event) => {
     if (event.target.matches("[aria-invalid]")) fieldError(event.target, "");
@@ -154,9 +155,9 @@
 
   editForm.addEventListener("submit", async (event) => {
     event.preventDefault();
-    if (!canModify()) { editDialog.close(); return refuse(); }
+    if (!canModify()) return refuse();
     const client = editing ? findClient(editing) : null;
-    if (editing && !client) { editDialog.close(); return; }
+    if (editing && !client) { openEdit(null, false); return; }
 
     const next = Object.fromEntries(Object.entries(fields).map(([key, input]) => [key, text(input.value)]));
     Object.values(fields).forEach((input) => fieldError(input, ""));
@@ -175,7 +176,7 @@
     if (firstInvalid) { firstInvalid.focus(); return; }
 
     if (client && Object.keys(next).every((key) => next[key] === text(client[key]))) {
-      editDialog.close();
+      openEdit(null, false);
       toast("No changes to save.");
       return;
     }
@@ -195,7 +196,7 @@
     } finally {
       save.disabled = false;
     }
-    editDialog.close();
+    openEdit(null, false);
     render();
     toast(client ? `${next.name} was updated.` : `${next.name} was added.`);
   });
