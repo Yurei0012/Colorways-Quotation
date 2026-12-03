@@ -1,9 +1,0 @@
-.env
-**/.env
-__pycache__/
-**/__pycache__/
-*.pyc
-*.pyo
-
-Colorways-Quotation-PHP-updates/
-/Colorways-Quotation-PHP-updates/
