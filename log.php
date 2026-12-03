@@ -36,7 +36,7 @@ page_start(['title' => 'Log', 'page' => 'log', 'role' => 'admin', 'crumb' => 'Em
           </select>
         </label>
         <button class="button button--ghost" type="button" id="filter-reset">Reset</button>
-        <button class="button button--ghost" type="button" id="export-all"><i data-icon="download" data-size="14"></i> Export list</button>
+        <button class="button button--ghost" type="button" id="export-all"><i data-icon="download" data-size="14"></i> Export PDF</button>
       </div>
 
       <div class="notice">
@@ -60,7 +60,7 @@ page_start(['title' => 'Log', 'page' => 'log', 'role' => 'admin', 'crumb' => 'Em
               <th scope="col">Type</th>
               <th scope="col">Module</th>
               <th scope="col" class="col-center">Actions</th>
-              <th scope="col" class="col-center">Export</th>
+              <th scope="col" class="col-center">PDF</th>
             </tr>
           </thead>
           <tbody id="log-rows"></tbody>
@@ -84,7 +84,7 @@ page_start(['title' => 'Log', 'page' => 'log', 'role' => 'admin', 'crumb' => 'Em
     </div>
     <div class="modal__foot">
       <button class="button button--ghost" type="button" data-close>Close</button>
-      <button class="button" type="button" id="d-export">Export entry</button>
+      <button class="button" type="button" id="d-export">Export PDF</button>
     </div>
   </dialog>
 <?php page_end(); ?>

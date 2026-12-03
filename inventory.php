@@ -208,8 +208,8 @@ page_start(['title' => 'Inventory', 'page' => 'inventory', 'access' => 'inventor
               <p class="field__error" hidden></p>
             </div>
             <div class="field">
-              <label for="f-sku">SKU / Item Code <span class="req">*</span></label>
-              <input class="input" id="f-sku" type="text" autocomplete="off" maxlength="30" placeholder="e.g. INV-010">
+              <label for="f-sku">SKU / Item Code</label>
+              <input class="input" id="f-sku" type="text" autocomplete="off" maxlength="30" readonly tabindex="-1" placeholder="Assigned automatically">
               <p class="field__error" hidden></p>
             </div>
             <div class="field">

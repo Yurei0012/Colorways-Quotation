@@ -24,6 +24,9 @@
     if (!fields.current.value) setError(fields.current, "Enter the temporary password from your e-mail.");
     if (fields.next.value.length < 8) setError(fields.next, "Use at least 8 characters.");
     else if (fields.next.value === fields.current.value) setError(fields.next, "Choose a different password from the temporary one.");
+    else if (!/\p{Lu}/u.test(fields.next.value)) setError(fields.next, "Include at least one uppercase letter.");
+    else if (!/\p{Nd}/u.test(fields.next.value)) setError(fields.next, "Include at least one number.");
+    else if (!/[\p{P}\p{S}]/u.test(fields.next.value)) setError(fields.next, "Include at least one special symbol.");
     if (fields.confirm.value !== fields.next.value) setError(fields.confirm, "Passwords don't match.");
     const bad = form.querySelector("[aria-invalid='true']");
     if (bad) { bad.focus(); return; }

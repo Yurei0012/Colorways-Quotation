@@ -8,7 +8,7 @@ from flask import Flask, jsonify, request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from config import Config  # noqa: E402
+from config import Config, validate_runtime_config  # noqa: E402
 import db as database  # noqa: E402
 from security import ApiError  # noqa: E402
 
@@ -21,6 +21,7 @@ def create_app(overrides=None):
     app.config.update(overrides or {})
     app.config["MAX_CONTENT_LENGTH"] = 6 * 1024 * 1024   # product pictures are sent as small data URLs
 
+    validate_runtime_config(app.config)
     database.init_db(app)
     app.teardown_appcontext(database.close_db)
 

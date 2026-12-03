@@ -5,12 +5,16 @@
   const app = window.Colorways;
   if (!app) return;
 
-  const { $, escapeHtml, toast, api, reportError } = app;
+  const { $, escapeHtml, toast, api, reportError, confirm: askConfirm } = app;
   const text = (value) => String(value ?? "").trim();
   const esc = (value) => escapeHtml(text(value));
   const money = (value) => `₱${Number(value || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  const docMoney = (value) => `P${Number(value || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const docMoney = (value) => `PHP ${Number(value || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const dateLong = (date) => new Intl.DateTimeFormat("en-US", { year: "numeric", month: "long", day: "numeric" }).format(date);
+  const DEFAULT_TERMS = [
+    "1. Prices quoted herein are valid for thirty (30) days from the date of this quotation unless otherwise stated.",
+    "2. Delivery lead time is 1-3 days depending on order volume, and may take up to 7 days for bulk orders.",
+  ];
 
   // Catalogue, clients and presets come from the server (MySQL); load() at the bottom fills them in.
   let inventory = [];
@@ -22,6 +26,7 @@
   let presets = [];
   let savedQuotation = null;   // the record the server returned for the quotation just saved
   let footer = null;           // PDF footer chosen in Settings
+  let terms = DEFAULT_TERMS;
   let editingClientId = null;
   let editingPresetId = null;
   let editingQuotation = null;
@@ -81,15 +86,16 @@
       const id = esc(item.id);
       const image = text(item.image);
       const stock = Math.max(0, Number(item.stock) || 0);
+      const outOfStock = stock <= 0;
       const unitPrice = currentUnitPrice(item);
       const hasWholesale = item.wholesalePrice !== undefined && item.wholesalePrice !== null && text(item.wholesalePrice) !== "";
-      return `<label class="product-card${selectedProductIds.has(String(item.id)) ? " is-selected" : ""}">
-        <input class="product-card__check" type="checkbox" value="${id}" aria-label="Select ${esc(item.name)}"${selectedProductIds.has(String(item.id)) ? " checked" : ""}${!canEditDraft() ? " disabled" : ""}>
+      return `<label class="product-card${selectedProductIds.has(String(item.id)) ? " is-selected" : ""}${outOfStock ? " is-out-of-stock" : ""}">
+        <input class="product-card__check" type="checkbox" value="${id}" aria-label="Select ${esc(item.name)}"${selectedProductIds.has(String(item.id)) ? " checked" : ""}${!canEditDraft() || outOfStock ? " disabled" : ""}>
         <span class="product-card__image">${image ? `<img src="${esc(image)}" alt="" loading="lazy" onerror="var p=this.parentElement;this.remove();if(p)p.innerHTML='<span class=&quot;product-card__fallback&quot;>CW</span>'">` : `<span class="product-card__fallback">CW</span>`}</span>
         <span class="product-card__copy">
           <strong class="product-card__name">${esc(item.name || "Untitled item")}</strong>
           <span class="product-card__brand">${esc(item.brand || "Unbranded")} · ${esc(item.sku || "No SKU")}</span>
-          <span class="product-card__meta"><span class="product-chip">${esc(item.uom || "Unit")}</span><span class="product-stock${stock < 8 ? " is-low" : ""}">${stock} in stock</span></span>
+          <span class="product-card__meta"><span class="product-chip">${esc(item.uom || "Unit")}</span><span class="product-stock${stock < 8 ? " is-low" : ""}${outOfStock ? " is-out-of-stock" : ""}">${outOfStock ? "Out of stock · cannot quote" : `${stock} in stock`}</span></span>
           <span class="product-price">${wholesaleToggle.checked && !hasWholesale ? "Wholesale price unavailable" : money(unitPrice)}<small>${wholesaleToggle.checked ? "wholesale" : "retail"}</small></span>
         </span>
       </label>`;
@@ -171,7 +177,7 @@
         const price = currentUnitPrice(item, line);
         return `<tr data-cart-id="${esc(line.itemId)}">
           <td class="quote-check"><input type="checkbox" data-cart-select="${esc(line.itemId)}" aria-label="Select ${esc(item.name)} for removal"${selectedCartIds.has(String(line.itemId)) ? " checked" : ""}${!canEditDraft() ? " disabled" : ""}></td>
-          <td><span class="cart-item-name" title="${esc(item.name)}">${esc(item.name)}</span><span class="cart-item-sub">${esc(item.brand || "No brand")} · ${esc(item.uom || "unit")}</span></td>
+            <td><span class="cart-item-name" title="${esc(item.name)}">${esc(item.name)}</span><span class="cart-item-sub">${esc(item.brand || "No brand")} · ${esc(item.uom || "unit")}</span>${Number(item.stock) <= 0 ? `<span class="cart-item-warning">Out of stock — unavailable for new quotations.</span>` : ""}</td>
           <td><input class="cart-qty" type="number" min="1" step="1" value="${line.qty}" data-qty="${esc(line.itemId)}" aria-label="Quantity of ${esc(item.name)}"${!canEditDraft() ? " disabled" : ""}></td>
           <td>${money(price)}</td><td>${money(price * line.qty)}</td>
         </tr>`;
@@ -188,9 +194,20 @@
   }
 
   function updateQuoteActions() {
-    const ready = cart.length > 0 && Boolean(selectedClient());
+    const hasBlockedOutOfStockItems = cart.some((line) => {
+      if (Number(productFor(line)?.stock) > 0) return false;
+      return !(editingQuotation?.status === "Ordered"
+        && editingQuotation.items.some((item) => String(item.itemId) === String(line.itemId)
+          && Number(item.qty) === Number(line.qty)));
+    });
+    const ready = cart.length > 0 && Boolean(selectedClient()) && !hasBlockedOutOfStockItems;
     $("#preview-quote").disabled = !ready;
     $("#save-quote").disabled = !ready || saving || Boolean(savedQuotationId && !editingQuotation);
+    const stockWarning = $("#stock-warning");
+    stockWarning.hidden = !hasBlockedOutOfStockItems;
+    stockWarning.textContent = hasBlockedOutOfStockItems
+      ? "Remove out-of-stock items, or restore the original quantities on an Ordered quotation, before previewing or saving."
+      : "";
     wholesaleToggle.disabled = !canEditDraft();
     $("#manage-presets").disabled = !canEditDraft();
     $("#reset-quote").title = savedQuotationId ? "Start a new quotation" : "Reset current quotation";
@@ -281,6 +298,7 @@
     input.closest("tr").cells[4].textContent = money(currentUnitPrice(item, line) * line.qty);
     $("#quote-subtotal").textContent = money(cartTotal());
     $("#quote-total").textContent = money(cartTotal());
+    updateQuoteActions();
     saveDraft();
   }
 
@@ -292,9 +310,9 @@
     toast("Selected quotation items removed.");
   }
 
-  function resetTransaction() {
+  async function resetTransaction() {
     const hasChanges = cart.length > 0 || savedQuotationId;
-    if (hasChanges && !window.confirm("Start a new quotation? The current transaction will be cleared.")) return;
+    if (hasChanges && !await askConfirm({ title: "Start a new quotation?", message: "The current transaction will be cleared.", confirmText: "Start new", danger: true })) return;
     cart = [];
     selectedProductIds.clear();
     selectedCartIds.clear();
@@ -379,9 +397,10 @@
       savedQuotation = quotation;
       savedQuotationId = quotation.id;
       clearDraft();
-      editingQuotation = null;
+      // Stay in edit mode on the saved record so items, presets and pricing remain usable after saving.
+      editingQuotation = quotation;
       $("#save-note").textContent = `QT-${quotation.quotationNo} ${wasEditing ? "updated" : "saved"}. Open Saved Quotations to view it.`;
-      $("#save-quote").innerHTML = `<i data-icon="check" data-size="15"></i> Quotation ${wasEditing ? "updated" : "saved"}`;
+      $("#save-quote").innerHTML = `<i data-icon="check" data-size="15"></i> Save changes`;
       selectedProductIds.clear();
       render();
       toast(`Quotation QT-${quotation.quotationNo} ${wasEditing ? "updated" : "saved"}.`);
@@ -397,6 +416,10 @@
   function footerMarkup() {
     if (!footer || (!footer.text && !footer.pageNumbers)) return "";
     return `<footer class="doc-footer" style="text-align:${esc(footer.align)}">${footer.text ? `<p>${esc(footer.text)}</p>` : ""}${footer.pageNumbers ? "<p>Page 1 of 1</p>" : ""}</footer>`;
+  }
+
+  function termsMarkup() {
+    return terms.map((term) => `<p>${esc(term)}</p>`).join("");
   }
 
   function documentMarkup(quotation) {
@@ -422,7 +445,7 @@
     <table class="quotation-document__table"><thead><tr><th>QTY</th><th>UOM</th><th>ITEM</th><th>DESCRIPTION</th><th>UNIT PRICE</th><th>TOTAL PRICE</th></tr></thead><tbody>${rows || `<tr><td colspan="6" class="quotation-document__nothing">No items in this quotation.</td></tr>`}</tbody></table>
     <p class="quotation-document__nothing">**** NOTHING FOLLOWS ****</p>
     <div class="quotation-document__total">TOTAL QUOTED PRICE: &nbsp; ${docMoney(quotation.total)}</div>
-    <section class="quotation-document__terms"><strong>TERMS AND CONDITIONS:</strong><p>1. Prices quoted herein are valid for thirty (30) days from the date of this quotation unless otherwise stated.</p><p>2. Delivery lead time is 1-3 days depending on order volume, and may take up to 7 days for bulk orders.</p></section>
+    <section class="quotation-document__terms"><strong>TERMS AND CONDITIONS:</strong>${termsMarkup()}</section>
     <section class="quotation-document__signature"><strong>RYUJI S. FLORENDO</strong><span>COLORWAYS OFFICE AND SCHOOL SUPPLIES</span></section>
     <p class="quotation-document__generated">*** THIS IS SYSTEM GENERATED QUOTATION ***</p>${footerMarkup()}`;
   }
@@ -536,7 +559,7 @@
     }
   }
 
-  function onPresetClick(event) {
+  async function onPresetClick(event) {
     const button = event.target.closest("[data-preset-action]");
     if (button) {
       const preset = presets.find((entry) => entry.id === button.dataset.id);
@@ -544,7 +567,7 @@
       if (button.dataset.presetAction === "apply") applyPreset(preset);
       if (button.dataset.presetAction === "edit") editPreset(preset);
       if (button.dataset.presetAction === "delete") {
-        if (!window.confirm(`Delete the “${preset.name}” preset? It will be moved to the Archive.`)) return;
+        if (!await askConfirm({ title: "Delete preset?", message: `Delete the “${preset.name}” preset? It will be moved to the Archive.`, confirmText: "Delete", danger: true })) return;
         api.del(`/presets/${preset.id}`).then(() => {
           presets = presets.filter((entry) => entry.id !== preset.id);
           renderPresets();
@@ -708,6 +731,7 @@
   }
 
   enlargeButton.addEventListener("click", () => setEnlarged(!quotePanel.classList.contains("is-enlarged")));
+  $("#enlarge-back").addEventListener("click", () => setEnlarged(false));
   document.addEventListener("keydown", (event) => { if (event.key === "Escape" && quotePanel.classList.contains("is-enlarged") && !document.querySelector("dialog[open]")) setEnlarged(false); });
   document.addEventListener("click", (event) => { if (event.target.matches("body.quote-enlarged") ) setEnlarged(false); });
 
@@ -722,6 +746,7 @@
       } else {
         const draft = makeQuotation();
         await api.download("POST", "/quotations/pdf", {
+          quotationId: editingQuotation?.id || "",
           clientId: draft.clientId, wholesale: draft.wholesale, quotationNo: editingQuotation?.quotationNo || "",
           items: draft.items.map(({ itemId, name, brand, uom, description, qty, unitPrice }) => ({ itemId, name, brand, uom, description, qty, unitPrice })),
         }, "quotation.pdf");
@@ -759,13 +784,14 @@
   async function load() {
     productGrid.innerHTML = `<div class="catalog-empty"><strong>Loading products…</strong></div>`;
     try {
-      const [inv, cl, pr, ft] = await Promise.all([
-        api.get("/inventory"), api.get("/clients"), api.get("/presets"), api.get("/settings/footer"),
+      const [inv, cl, pr, ft, tm] = await Promise.all([
+        api.get("/inventory"), api.get("/clients"), api.get("/presets"), api.get("/settings/footer"), api.get("/settings/terms"),
       ]);
       inventory = inv.items;
       clients = cl.clients;
       presets = pr.presets;
       footer = ft.footer;
+      terms = Array.isArray(tm.terms) && tm.terms.length ? tm.terms : DEFAULT_TERMS;
       selectedClientId = clients[0]?.id || "";
     } catch (error) {
       reportError(error);

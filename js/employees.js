@@ -1,12 +1,10 @@
-/* Employees page — list on the left, registration on the right; access editing (Save / Undo), password reveal, delete. */
+/* Employees page — list on the left, registration on the right; access editing, password reset, delete. */
 (() => {
   "use strict";
 
   const app = window.Colorways;
   if (!app) return; // app.js bailed out because nobody is signed in
-  const { $, $$, icon, escapeHtml, toast, api, reportError, ACCESS, accessMenu } = app;
-
-  const MASK = "••••••••••••••";
+  const { $, $$, icon, escapeHtml, toast, api, reportError, refreshNotifications, ACCESS, accessMenu } = app;
 
   const tbody = $("#employee-rows");
   const search = $("#search");
@@ -14,13 +12,11 @@
   const deleteDialog = $("#delete-dialog");
 
   const drafts = new Map();   // employee id -> unsaved access changes
-  const revealed = new Set(); // employee ids whose password is showing
   let query = "";
   let pendingDelete = null;
 
   let employees = [];
   let loaded = false;
-  const passwords = new Map(); // employee id -> password text fetched from the server on request
   const findEmployee = (id) => employees.find((e) => e.id === id);
   const sameAccess = (a, b) => ACCESS.every(({ key }) => Boolean(a[key]) === Boolean(b[key]));
 
@@ -28,7 +24,6 @@
 
   function rowHtml(emp) {
     const name = escapeHtml(emp.name);
-    const shown = revealed.has(emp.id);
     const dirty = drafts.has(emp.id);
     const access = drafts.get(emp.id) || emp.access;
 
@@ -36,20 +31,19 @@
       <tr data-id="${escapeHtml(emp.id)}">
         <td class="cell-name">${name}</td>
         <td>${escapeHtml(emp.email)}</td>
-        <td>
-          <span class="pw">
-            <span class="pw__text">${shown && passwords.has(emp.id) ? escapeHtml(passwords.get(emp.id)) : MASK}</span>
-            <button class="icon-btn" type="button" data-action="toggle-password" aria-pressed="${shown}" aria-label="${shown ? "Hide" : "Show"} password for ${name}">${icon(shown ? "eyeOff" : "eye", 15)}</button>
-          </span>
-        </td>
+        <td><span class="muted">Not visible</span></td>
         <td>${accessMenu.html(access, { id: `access-${emp.id}`, owner: emp.name })}</td>
         <td>
           <div class="row-actions">
             <button class="text-btn text-btn--save" type="button" data-action="save"${dirty ? "" : " disabled"}>${icon("check", 12)} Save</button>
-            <button class="text-btn text-btn--undo" type="button" data-action="undo"${dirty ? "" : " disabled"}>${icon("undo", 12)} Undo</button>
           </div>
         </td>
-        <td class="col-center"><button class="text-btn text-btn--delete" type="button" data-action="delete" aria-label="Delete ${name}">${icon("trash", 12)} Delete</button></td>
+        <td class="col-center">
+          <div class="row-actions">
+            <button class="text-btn" type="button" data-action="reset-password">Reset password</button>
+            <button class="text-btn text-btn--delete" type="button" data-action="delete" aria-label="Delete ${name}">${icon("trash", 12)} Delete</button>
+          </div>
+        </td>
       </tr>`;
   }
 
@@ -108,7 +102,7 @@
     else drafts.set(emp.id, draft);
 
     const dirty = drafts.has(emp.id);
-    $$('[data-action="save"], [data-action="undo"]', tr).forEach((button) => { button.disabled = !dirty; });
+    $('[data-action="save"]', tr).disabled = !dirty;
   });
 
   tbody.addEventListener("click", async (event) => {
@@ -118,21 +112,28 @@
     if (!emp) return;
 
     switch (button.dataset.action) {
-      case "toggle-password":
-        if (revealed.has(emp.id)) {
-          revealed.delete(emp.id);
-          passwords.delete(emp.id);
-        } else {
-          try {
-            passwords.set(emp.id, (await api.get(`/employees/${emp.id}/password`)).password);
-          } catch (error) {
-            reportError(error);
-            break;
+      case "reset-password": {
+        button.disabled = true;
+        try {
+          const result = await api.post(`/employees/${emp.id}/password-reset`);
+          await refreshNotifications();
+          if (result.emailStatus === "sent") {
+            toast(`A temporary password was e-mailed to ${emp.email}. They must change it when they sign in.`, 5000);
+          } else {
+            $("#credentials-lead").textContent = result.emailStatus === "console"
+              ? "E-mail sending is switched off, so nothing was sent. Give this temporary password to the employee."
+              : `The password was reset, but the e-mail could not be sent (${result.emailError}). Give this temporary password to the employee.`;
+            $("#cred-user").textContent = emp.email;
+            $("#cred-pass").textContent = result.tempPassword;
+            $("#credentials-dialog").showModal();
           }
-          revealed.add(emp.id);
+        } catch (error) {
+          reportError(error);
+        } finally {
+          button.disabled = false;
         }
-        renderRow(emp.id, '[data-action="toggle-password"]');
         break;
+      }
 
       case "save": {
         const draft = drafts.get(emp.id);
@@ -151,11 +152,6 @@
           : `Access updated for ${emp.name}. This account is now restricted and can't sign in.`);
         break;
       }
-
-      case "undo":
-        drafts.delete(emp.id);
-        renderRow(emp.id);
-        break;
 
       case "delete":
         pendingDelete = emp.id;
@@ -179,8 +175,6 @@
     }
     employees.splice(employees.indexOf(emp), 1);
     drafts.delete(emp.id);
-    revealed.delete(emp.id);
-    passwords.delete(emp.id);
     render();
     toast(`${emp.name} was moved to the Archive.`);
   });

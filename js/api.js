@@ -1,15 +1,15 @@
 /* Colorways — talks to the Flask backend. Loaded before auth.js on every page.
 
    Where the API lives:
-     • page opened from Flask itself (http://127.0.0.1:5000/...)  -> same address
-     • page opened with VS Code "Go Live" (http://127.0.0.1:5500) -> http://127.0.0.1:5000
+     • page opened from Flask itself (http://127.0.0.1:5001/...)  -> same address
+     • page opened with VS Code "Go Live" (http://127.0.0.1:5500) -> http://127.0.0.1:5001
    To use another address, set  window.COLORWAYS_API = "http://host:port"  before this file loads. */
 (() => {
   "use strict";
 
   const SESSION_KEY = "colorways.session";
   const NOTICE_KEY = "colorways.notice";
-  const API_PORT = 5000;
+  const API_PORT = 5001;
 
   const base = (() => {
     if (window.COLORWAYS_API) return String(window.COLORWAYS_API).replace(/\/+$/, "");

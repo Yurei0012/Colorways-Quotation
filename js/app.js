@@ -83,6 +83,38 @@
     setTimeout(() => el.remove(), ms);
   }
 
+
+  /* ---------- Confirmation pop-up (replaces the browser's default confirm box) ---------- */
+
+  // confirmDialog({ title, message, confirmText, cancelText, danger }) -> Promise<boolean>
+  function confirmDialog(options = {}) {
+    const opts = typeof options === "string" ? { message: options } : options;
+    return new Promise((resolve) => {
+      const dialog = document.createElement("dialog");
+      dialog.className = "modal confirm-dialog";
+      dialog.setAttribute("aria-labelledby", "confirm-dialog-title");
+      dialog.innerHTML = `
+        <div class="modal__body confirm-dialog__body">
+          <span class="confirm-dialog__icon${opts.danger ? " is-danger" : ""}" aria-hidden="true">${icon(opts.danger ? "trash" : "shield", 22)}</span>
+          <h2 id="confirm-dialog-title">${escapeHtml(opts.title || "Please confirm")}</h2>
+          <p class="modal__lead">${escapeHtml(opts.message || "Are you sure you want to continue?").replace(/\n/g, "<br>")}</p>
+        </div>
+        <div class="modal__foot">
+          <button class="button button--ghost" type="button" data-confirm-cancel>${escapeHtml(opts.cancelText || "Cancel")}</button>
+          <button class="button${opts.danger ? " button--danger" : ""}" type="button" data-confirm-ok>${escapeHtml(opts.confirmText || "Confirm")}</button>
+        </div>`;
+      let answer = false;
+      dialog.addEventListener("click", (event) => {
+        if (event.target.closest("[data-confirm-ok]")) { answer = true; dialog.close(); }
+        else if (event.target.closest("[data-confirm-cancel]") || event.target === dialog) dialog.close();
+      });
+      dialog.addEventListener("close", () => { dialog.remove(); resolve(answer); });
+      document.body.append(dialog);
+      dialog.showModal();
+      $("[data-confirm-ok]", dialog).focus();
+    });
+  }
+
   /* ---------- Workspace access ticks ---------- */
 
   // The workspaces the administrator can switch on or off for each employee, in the order the
@@ -405,6 +437,8 @@
 
   /* ---------- Notification bell ---------- */
 
+  let refreshNotifications = async () => {};
+
   (() => {
     const host = $("#bell-host");
     if (!host) return;
@@ -429,22 +463,23 @@
       return new Date(iso).toLocaleDateString();
     }
 
-    function paint(data) {
+    function paint(data, announce = true) {
       badge.hidden = !data.unread;
       badge.textContent = data.unread > 99 ? "99+" : String(data.unread);
       list.innerHTML = data.notifications.length
         ? data.notifications.map((n) => `<li><a class="bell__item${n.read ? "" : " is-unread"}" href="${escapeHtml(n.link || "#")}"><strong>${escapeHtml(n.title)}</strong>${n.message ? `<span>${escapeHtml(n.message)}</span>` : ""}<time>${escapeHtml(ago(n.createdAt))}</time></a></li>`).join("")
         : `<li class="bell__empty">You're all caught up.</li>`;
-      if (seenUnread !== null && data.unread > seenUnread) {
+      if (announce && seenUnread !== null && data.unread > seenUnread) {
         const newest = data.notifications.find((n) => !n.read);
         if (newest) toast(newest.title);
       }
       seenUnread = data.unread;
     }
 
-    async function load() {
-      try { paint(await api.get("/notifications", { background: true })); } catch (_) { /* offline: keep what is shown */ }
+    async function load(announce = true) {
+      try { paint(await api.get("/notifications", { background: true }), announce); } catch (_) { /* offline: keep what is shown */ }
     }
+    refreshNotifications = () => load(false);
 
     function setOpen(open) {
       panel.hidden = !open;
@@ -469,5 +504,5 @@
     document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
   })();
 
-  window.Colorways = Object.freeze({ $, $$, icon, hydrateIcons, escapeHtml, toast, flash, fieldError, api, reportError, ACCESS, WORKSPACES, canOpen, isAdmin, accessMenu });
+  window.Colorways = Object.freeze({ $, $$, icon, hydrateIcons, escapeHtml, toast, confirm: confirmDialog, flash, fieldError, api, reportError, refreshNotifications, ACCESS, WORKSPACES, canOpen, isAdmin, accessMenu });
 })();

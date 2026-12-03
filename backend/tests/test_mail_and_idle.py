@@ -16,7 +16,8 @@ class Mock(BaseHTTPRequestHandler):
 
 srv = HTTPServer(("127.0.0.1", 0), Mock); threading.Thread(target=srv.serve_forever, daemon=True).start()
 app = create_app({"DB_ENGINE": "sqlite", "SQLITE_PATH": ":memory:", "SECRET_KEY": "t", "MAIL_ENABLED": True,
-                  "MAIL_URL": f"http://127.0.0.1:{srv.server_port}/mailer.php", "MAIL_SECRET": "sec"})
+                  "MAIL_URL": f"http://127.0.0.1:{srv.server_port}/mailer.php", "MAIL_SECRET": "sec",
+                  "ADMIN_PASSWORD": "test-only-admin-password"})
 c = app.test_client(); fails = []
 def check(n, ok, x=""):
     print(("PASS " if ok else "FAIL ") + n + ("" if ok else f" -> {x}")); ok or fails.append(n)
@@ -24,7 +25,7 @@ def call(m, p, tok=None, hdr=None, **kw):
     h = {"Authorization": f"Bearer {tok}"} if tok else {}; h.update(hdr or {})
     r = getattr(c, m)("/api" + p, headers=h, **kw); return r.status_code, (r.get_json(silent=True) or {})
 
-A = call("post", "/auth/login", json={"account": "Admin", "password": "123456bro"})[1]["token"]
+A = call("post", "/auth/login", json={"account": "Admin", "password": "test-only-admin-password"})[1]["token"]
 s, d = call("post", "/employees", A, json={"name": "Ana", "email": "ana@x.com", "access": {"quotation": True, "saved": True}})
 secret, mail = received[-1]
 check("registration e-mail went to the PHP mailer with the shared secret", s == 201 and secret == "sec" and mail["to"] == "ana@x.com")
@@ -35,7 +36,55 @@ check("response does not leak the password when the mail was sent", d["emailStat
 mode["fail"] = True
 s, d = call("post", "/employees", A, json={"name": "Bo", "email": "bo@x.com", "access": {"quotation": True}})
 check("mail failure: account still created, admin gets the password + reason", s == 201 and d["emailStatus"] == "failed" and d["tempPassword"] and "SMTP" in d["emailError"], d)
+import contextlib, io
+from unittest.mock import patch
+from routes import auth as auth_routes
+original_randbelow = auth_routes.secrets.randbelow
+auth_routes.secrets.randbelow = lambda _: 123456
+mail_output = io.StringIO()
+with contextlib.redirect_stdout(mail_output):
+    forgot_status, forgot_data = call("post", "/auth/forgot/send-code", json={"email": "imabnome@gmail.com"})
+    profile_status, _ = call("post", "/profile/send-code", A)
+check("forgot mail failure keeps account-independent success response", forgot_status == 200 and forgot_data == {"ok": True})
+check("profile mail failure is reported to the signed-in user", profile_status == 502)
+check("SMTP failure never prints the verification code", "123456" not in mail_output.getvalue())
+app.config["MAIL_ENABLED"] = False
+auth_routes._code_send_until.clear()
+mail_output = io.StringIO()
+with contextlib.redirect_stdout(mail_output):
+    disabled_forgot_status, disabled_forgot_data = call("post", "/auth/forgot/send-code", json={"email": "imabnome@gmail.com"})
+    disabled_profile_status, _ = call("post", "/profile/password/send-code", A)
+check("disabled mail never reports forgot delivery failure as account-specific", disabled_forgot_status == 200 and disabled_forgot_data == {"ok": True})
+check("disabled mail reports profile code delivery failure", disabled_profile_status == 502)
+check("disabled verification mail does not use console fallback", mail_output.getvalue() == "")
+app.config["MAIL_ENABLED"] = True
+auth_routes.secrets.randbelow = original_randbelow
 mode["fail"] = False
+
+# Server-side code-send cooldowns: duplicate requests are rejected, then accepted after 60 seconds.
+auth_routes._code_send_until.clear()
+from security import _failures
+from db import get_db
+with app.app_context():
+    admin_id = get_db().one("SELECT id FROM users WHERE role = %s", ("admin",))["id"]
+_failures.pop(("profile-code", admin_id), None)
+clock = [1000.0]
+def fake_now(): return clock[0]
+with patch("routes.auth.time.monotonic", side_effect=fake_now), patch("routes.auth.send_mail", return_value="sent"):
+    for path, label, token in (
+        ("/auth/forgot/send-code", "forgot", None),
+        ("/profile/send-code", "personal-details", A),
+        ("/profile/password/send-code", "change-password", A),
+    ):
+        payload = {"email": "imabnome@gmail.com"} if token is None else {}
+        status, _ = call("post", path, token, json=payload)
+        duplicate_status, duplicate_data = call("post", path, token, json=payload)
+        check(f"{label} code send starts successfully", status == 200)
+        check(f"{label} duplicate request is blocked for 60 seconds",
+              duplicate_status == 429 and duplicate_data.get("retryAfter") == 60)
+        clock[0] += 60
+        expired_status, _ = call("post", path, token, json=payload)
+        check(f"{label} code send is allowed after cooldown expires", expired_status == 200)
 
 # quotation + attachment
 call("post", "/suppliers", A, json={"name": "S1"})
@@ -76,7 +125,7 @@ def age(minutes):
 age(5)
 check("background poll while idle does not keep the session alive", call("get", "/notifications", A, hdr={"X-Background": "1"})[0] == 401)
 check("idle token is rejected (401)", call("get", "/auth/me", A)[0] == 401)
-B = call("post", "/auth/login", json={"account": "Admin", "password": "123456bro"})[1]["token"]
+B = call("post", "/auth/login", json={"account": "Admin", "password": "test-only-admin-password"})[1]["token"]
 check("signing in again works", call("get", "/auth/me", B)[0] == 200)
 with app.app_context():
     acts = [r["activity"] for r in get_db().all("SELECT activity FROM activity_logs")]

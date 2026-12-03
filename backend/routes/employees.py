@@ -4,7 +4,7 @@ from flask import Blueprint, current_app, jsonify
 
 from db import IntegrityError, get_db, insert_row, iso, now_str
 from routes import archive
-from security import (ACCESS_KEYS, EMAIL_RE, MailError, access_of, actor_name, body, decrypt_password, encrypt_password, fail,
+from security import (ACCESS_KEYS, EMAIL_RE, MailError, access_of, actor_name, body, fail,
                       hash_password, log, notify, require, s, send_mail, valid_id)
 
 bp = Blueprint("employees", __name__, url_prefix="/api")
@@ -70,10 +70,10 @@ def create():
     access, stamp, password = _access(data), now_str(), temp_password()
     try:
         new_id = db.run(
-            "INSERT INTO users (role, account, name, email, password_hash, password_enc, must_change, access_quotation, "
+            "INSERT INTO users (role, account, name, email, password_hash, must_change, access_quotation, "
             "access_inventory, access_saved, access_clients, access_settings, created_at, updated_at) "
-            "VALUES (%s, %s, %s, %s, %s, %s, 1, %s, %s, %s, %s, %s, %s, %s)",
-            ("employee", email, name, email, hash_password(password), encrypt_password(password),
+            "VALUES (%s, %s, %s, %s, %s, 1, %s, %s, %s, %s, %s, %s, %s)",
+            ("employee", email, name, email, hash_password(password),
              *[int(access[k]) for k in ACCESS_KEYS], stamp, stamp))
     except IntegrityError:
         fail("That email already has an account.", 409)
@@ -89,7 +89,7 @@ def create():
     log("Added Employee", "Administration",
         f"Registered {name} ({email}).\nWorkspace access: {granted}.\n"
         + {"sent": "Account details and a temporary password were e-mailed.",
-           "console": "E-mail sending is switched off; the temporary password was shown to the administrator.",
+           "console": "E-mail sending is switched off; the temporary password was provided to the administrator.",
            "failed": f"The e-mail could not be sent ({error})."}[status])
     notify("employee", "New employee registered", f"{name} ({email}) was registered.", "employees.php")
     out = {"employee": _row(db.one("SELECT * FROM users WHERE id = %s", (new_id,))), "emailStatus": status, "emailError": error}
@@ -111,8 +111,10 @@ def set_access(emp_id):
     db = get_db()
     row = _employee(db, emp_id)
     access = _access(body())
+    invalidating = any(row[f"access_{key}"] for key in ACCESS_KEYS) and not any(access.values())
     db.run("UPDATE users SET access_quotation=%s, access_inventory=%s, access_saved=%s, access_clients=%s, "
-           "access_settings=%s, updated_at=%s WHERE id=%s", (*[int(access[k]) for k in ACCESS_KEYS], now_str(), row["id"]))
+           "access_settings=%s, session_version=session_version + %s, updated_at=%s WHERE id=%s",
+           (*[int(access[k]) for k in ACCESS_KEYS], int(invalidating), now_str(), row["id"]))
     log("Updated Access", "Administration", f"Updated workspace edit access for {row['name']}.")
     granted = ", ".join(key for key in ACCESS_KEYS if access[key]) or "none (restricted)"
     notify("employee", f"Workspace access updated: {row['name']}",
@@ -120,14 +122,36 @@ def set_access(emp_id):
     return jsonify(employee=_row(db.one("SELECT * FROM users WHERE id = %s", (row["id"],))))
 
 
-@bp.get("/employees/<emp_id>/password")
+@bp.post("/employees/<emp_id>/password-reset")
 @require(admin=True)
-def reveal_password(emp_id):
-    row = _employee(get_db(), emp_id)
-    password = decrypt_password(row["password_enc"] or "")
-    if password is None:
-        fail("This password can't be shown. Ask the employee to reset it.", 404)
-    return jsonify(password=password)
+def reset_employee_password(emp_id):
+    db = get_db()
+    row = _employee(db, emp_id)
+    password, stamp = temp_password(), now_str()
+    db.run("UPDATE users SET password_hash = %s, must_change = 1, updated_at = %s WHERE id = %s",
+           (hash_password(password), stamp, row["id"]))
+    db.run("UPDATE password_resets SET used = 1 WHERE user_id = %s", (row["id"],))
+    status, error = "failed", ""
+    try:
+        text, html = credentials_email(row["name"], row["email"], password)
+        status = "sent" if send_mail(row["email"], "Your Colorways password was reset", text, html) == "sent" else "console"
+    except MailError as exc:
+        error = str(exc)
+    delivery_message = {
+        "sent": "A temporary password was e-mailed.",
+        "console": "E-mail sending is switched off; the temporary password was provided to the administrator.",
+        "failed": f"The e-mail could not be sent ({error}).",
+    }[status]
+    log("Reset Password", "Administration",
+        f"Reset the password for {row['name']} ({row['email']}). {delivery_message}")
+    notification_message = f"{actor_name()} reset the password for {row['email']}. {delivery_message}"
+    if status == "failed":
+        notification_message += " The temporary password was provided to the administrator."
+    notify("employee", f"Employee password reset: {row['name']}", notification_message, "employees.php")
+    result = {"emailStatus": status, "emailError": error}
+    if status != "sent":
+        result["tempPassword"] = password
+    return jsonify(result)
 
 
 @bp.delete("/employees/<emp_id>")
@@ -135,6 +159,9 @@ def reveal_password(emp_id):
 def delete(emp_id):
     db = get_db()
     row = _employee(db, emp_id)
+    db.run("UPDATE users SET session_version = session_version + 1, updated_at = %s WHERE id = %s",
+           (now_str(), row["id"]))
+    row = db.one("SELECT * FROM users WHERE id = %s", (row["id"],))
     archive.add("employee", row["id"], row["name"] or row["email"], row["email"], row)
     db.run("DELETE FROM users WHERE id = %s", (row["id"],))
     db.run("DELETE FROM password_resets WHERE user_id = %s", (row["id"],))
@@ -146,6 +173,6 @@ def delete(emp_id):
 def restore(db, p):
     if db.one("SELECT id FROM users WHERE LOWER(email) = %s OR LOWER(account) = %s", (p["email"].lower(), p["email"].lower())):
         raise IntegrityError("email in use")
-    insert_row(db, "users", p, ["id", "role", "account", "name", "email", "password_hash", "password_enc", "must_change",
+    insert_row(db, "users", p, ["id", "role", "account", "name", "email", "password_hash", "must_change",
                                 "access_quotation", "access_inventory", "access_saved", "access_clients", "access_settings",
-                                "created_at", "updated_at"])
+                                "session_version", "created_at", "updated_at"])

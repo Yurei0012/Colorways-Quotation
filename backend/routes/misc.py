@@ -5,10 +5,13 @@ from decimal import Decimal
 from flask import Blueprint, Response, current_app, jsonify
 
 from db import get_db, iso, now_str
-from security import CATEGORY_LIST, actor_name, body, current_user, fail, log, notify, require, s, session_timeout_minutes
+from pdfgen import TERMS as DEFAULT_TERMS, build_logs_pdf
+from security import (CATEGORY_LIST, actor_name, body, current_user, fail, log, notify, refresh_inventory_alerts,
+                      require, s, session_timeout_minutes)
 
 bp = Blueprint("misc", __name__, url_prefix="/api")
 FOOTER_KEY = "pdf_footer"
+TERMS_KEY = "quotation_terms"
 CLIENT_ACTIVITIES = {"Opened Backup Email Draft": ("Administration", "Opened a Gmail draft addressed to the workspace owner.")}
 
 
@@ -27,6 +30,49 @@ def logs():
                    logs=[{"id": str(r["id"]), "employee": r["employee"], "at": iso(r["logged_at"]), "activity": r["activity"],
                           "module": r["module"], "category": r["category"], "detail": r["detail"] or "",
                           "actorRole": r["actor_role"] or "admin"} for r in rows])
+
+
+@bp.post("/logs/pdf")
+@require(admin=True)
+def export_logs_pdf():
+    raw_ids = body().get("ids")
+    if not isinstance(raw_ids, list) or not raw_ids or len(raw_ids) > 3000:
+        fail("Select between 1 and 3000 activity log entries to export.")
+
+    ids = []
+    for raw_id in raw_ids:
+        if isinstance(raw_id, bool) or not isinstance(raw_id, (int, str)) or not str(raw_id).isdigit():
+            fail("One or more selected activity log IDs are invalid.")
+        log_id = int(raw_id)
+        if log_id <= 0 or log_id in ids:
+            fail("Selected activity log IDs must be positive and unique.")
+        ids.append(log_id)
+
+    db = get_db()
+    found = {}
+    for start in range(0, len(ids), 500):
+        chunk = ids[start:start + 500]
+        placeholders = ", ".join(["%s"] * len(chunk))
+        rows = db.all(
+            "SELECT id, employee, logged_at, activity, category, module, detail "
+            f"FROM activity_logs WHERE id IN ({placeholders})",
+            chunk,
+        )
+        found.update({int(row["id"]): row for row in rows})
+    if len(found) != len(ids):
+        fail("One or more selected activity log entries are no longer available.", 404)
+
+    entries = [{
+        "employee": found[log_id]["employee"], "at": iso(found[log_id]["logged_at"]),
+        "activity": found[log_id]["activity"], "category": found[log_id]["category"],
+        "module": found[log_id]["module"], "detail": found[log_id]["detail"] or "",
+    } for log_id in ids]
+    filename = f"ActivityLog_{datetime.now().strftime('%Y-%m-%d')}.pdf"
+    return Response(
+        build_logs_pdf(entries),
+        mimetype="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @bp.get("/dashboard")
@@ -112,6 +158,44 @@ def set_footer():
     return jsonify(footer=footer)
 
 
+def _terms(db):
+    row = db.one("SELECT setting_value AS v FROM app_settings WHERE setting_key = %s", (TERMS_KEY,))
+    if not row:
+        return list(DEFAULT_TERMS)
+    try:
+        saved = json.loads(row["v"])
+    except (TypeError, ValueError):
+        return list(DEFAULT_TERMS)
+    if not isinstance(saved, list):
+        return list(DEFAULT_TERMS)
+    terms = [line.strip() for line in saved if isinstance(line, str) and line.strip()]
+    return terms or list(DEFAULT_TERMS)
+
+
+@bp.get("/settings/terms")
+@require()
+def get_terms():
+    return jsonify(terms=_terms(get_db()))
+
+
+@bp.put("/settings/terms")
+@require(admin=True)
+def set_terms():
+    db = get_db()
+    text = s(body(), "text", 2000, True, "terms and conditions")
+    terms = [line.strip() for line in text.splitlines() if line.strip()]
+    if len(terms) > 30:
+        fail("Terms and conditions cannot have more than 30 lines.")
+    value = json.dumps(terms, ensure_ascii=False)
+    if db.one("SELECT setting_key FROM app_settings WHERE setting_key = %s", (TERMS_KEY,)):
+        db.run("UPDATE app_settings SET setting_value = %s WHERE setting_key = %s", (value, TERMS_KEY))
+    else:
+        db.run("INSERT INTO app_settings (setting_key, setting_value) VALUES (%s, %s)", (TERMS_KEY, value))
+    log("Updated Quotation Terms", "Administration", "Updated quotation terms and conditions.")
+    notify("settings", "Quotation terms updated", f"{actor_name()} updated quotation terms and conditions.", "settings.php")
+    return jsonify(terms=terms)
+
+
 def _mysql_identifier(name):
     return "`" + name.replace("`", "``") + "`"
 
@@ -188,7 +272,7 @@ def _mysql_backup(db, database_name):
 
 
 @bp.get("/backup")
-@require()
+@require(admin=True)
 def backup():
     db = get_db()
     if db.engine == "mysql":
@@ -248,6 +332,7 @@ def _mine():
 @bp.get("/notifications")
 @require()
 def notifications():
+    refresh_inventory_alerts()
     where, params = _mine()
     rows = get_db().all(f"SELECT * FROM notifications WHERE {where} ORDER BY id DESC LIMIT 40", params)
     unread = get_db().one(f"SELECT COUNT(*) AS n FROM notifications WHERE {where} AND read_at IS NULL", params)["n"]

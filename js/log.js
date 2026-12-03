@@ -1,4 +1,4 @@
-/* Log page — activity table, search, entry details, single-entry CSV export. */
+/* Log page — activity table, search, entry details and PDF export. */
 (() => {
   "use strict";
 
@@ -90,7 +90,7 @@
         <td><span class="badge badge--type">${escapeHtml(entry.category || "Other")}</span></td>
         <td>${escapeHtml(entry.module)}</td>
         <td class="col-center"><button class="text-btn text-btn--link" type="button" data-action="details">View details</button></td>
-        <td class="col-center"><button class="text-btn text-btn--link" type="button" data-action="export">Export entry</button></td>
+        <td class="col-center"><button class="text-btn text-btn--link" type="button" data-action="export">Export PDF</button></td>
       </tr>`;
   }
 
@@ -121,43 +121,31 @@
     dialog.showModal();
   }
 
-  /* ---------- Export one entry as CSV ---------- */
+  /* ---------- PDF export ---------- */
 
-  // Quote every cell, and neutralise cells a spreadsheet would run as a formula.
-  function csvCell(value) {
-    let text = String(value ?? "");
-    if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
-    return `"${text.replace(/"/g, '""')}"`;
+  async function exportEntry(entry) {
+    try {
+      await api.download("POST", "/logs/pdf", { ids: [entry.id] }, `colorways-log-${entry.id}.pdf`);
+      toast("Log entry exported as PDF.");
+    } catch (error) {
+      reportError(error, "Could not export this log entry.");
+    }
   }
 
-  function exportEntry(entry) {
-    const { date, time } = parts(entry.at);
-    exportRows([["Employee Name", "Date", "Time", "Type", "Activity", "Module", "Details"],
-      [entry.employee, date, time, entry.category, entry.activity, entry.module, entry.detail || ""]], `colorways-log-${entry.id}.csv`);
-    toast("Entry exported.");
-  }
-
-  function exportRows(rows, filename) {
-    const csv = rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
-    const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = filename;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-
-  $("#export-all").addEventListener("click", () => {
+  $("#export-all").addEventListener("click", async (event) => {
     const list = sorted(logs.filter(matches));
     if (!list.length) { toast("Nothing to export."); return; }
-    exportRows([["Employee Name", "Date", "Time", "Type", "Activity", "Module", "Details"],
-      ...list.map((e) => { const { date, time } = parts(e.at); return [e.employee, date, time, e.category, e.activity, e.module, e.detail]; })],
-      `colorways-log-${localDay(new Date().toISOString())}.csv`);
-    toast(`Exported ${list.length} entries.`);
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      await api.download("POST", "/logs/pdf", { ids: list.map((entry) => entry.id) },
+        `ActivityLog_${localDay(new Date().toISOString())}.pdf`);
+      toast(`Exported ${list.length} ${list.length === 1 ? "entry" : "entries"} to PDF.`);
+    } catch (error) {
+      reportError(error, "Could not export the activity log.");
+    } finally {
+      button.disabled = false;
+    }
   });
 
   /* ---------- Events ---------- */

@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_enc TEXT NULL,
   must_change TINYINT NOT NULL DEFAULT 0,
   last_seen DATETIME NULL,
+  session_version INT NOT NULL DEFAULT 0,
   access_quotation TINYINT NOT NULL DEFAULT 0,
   access_inventory TINYINT NOT NULL DEFAULT 0,
   access_saved TINYINT NOT NULL DEFAULT 0,
@@ -52,6 +53,7 @@ CREATE TABLE IF NOT EXISTS inventory_items (
   special_price DECIMAL(12,2) NOT NULL DEFAULT 0,
   supplier_link VARCHAR(500) NOT NULL DEFAULT '',
   threshold INT NOT NULL DEFAULT 8,
+  stock_alert_state VARCHAR(8) NOT NULL DEFAULT 'normal',
   notes TEXT NULL,
   image LONGTEXT NULL,
   sort_order INT NOT NULL DEFAULT 0,
@@ -155,6 +157,17 @@ CREATE TABLE IF NOT EXISTS app_settings (
   setting_value LONGTEXT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS profile_codes (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NOT NULL,
+  purpose VARCHAR(32) NOT NULL DEFAULT 'profile',
+  code_hash VARCHAR(255) NOT NULL,
+  expires_at DATETIME NOT NULL,
+  attempts INT NOT NULL DEFAULT 0,
+  used TINYINT NOT NULL DEFAULT 0,
+  created_at DATETIME NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS password_resets (
   id INT AUTO_INCREMENT PRIMARY KEY,
   user_id INT NOT NULL,
@@ -163,6 +176,12 @@ CREATE TABLE IF NOT EXISTS password_resets (
   attempts INT NOT NULL DEFAULT 0,
   used TINYINT NOT NULL DEFAULT 0,
   created_at DATETIME NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS revoked_tokens (
+  token_id VARCHAR(64) NOT NULL PRIMARY KEY,
+  expires_at DATETIME NOT NULL,
+  revoked_at DATETIME NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS archive (
@@ -188,3 +207,5 @@ CREATE INDEX idx_logs_at ON activity_logs (logged_at);
 CREATE INDEX idx_archive_type ON archive (entity_type);
 
 CREATE INDEX idx_notifications_user ON notifications (user_id, read_at);
+
+CREATE INDEX idx_revoked_tokens_expiry ON revoked_tokens (expires_at);

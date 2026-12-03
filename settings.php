@@ -102,13 +102,25 @@ page_start(['title' => 'Settings', 'page' => 'settings', 'access' => 'settings',
           </div>
         </section>
 
+        <!-- Quotation terms (administrator only) -->
+        <section class="setting" data-admin-only aria-labelledby="terms-title-row">
+          <div class="setting__head">
+            <span class="setting__icon" data-icon="pageFooter" data-size="22" aria-hidden="true"></span>
+            <div class="setting__text">
+              <h2 id="terms-title-row">Terms &amp; Conditions</h2>
+              <p>Update the terms shown in quotation documents. The current PDF footer stays unchanged.</p>
+            </div>
+            <button class="button setting__action" type="button" id="open-terms">Update Terms</button>
+          </div>
+        </section>
+
         <!-- PDF footer (administrator only) -->
         <section class="setting" data-admin-only aria-labelledby="footer-title-row">
           <div class="setting__head">
             <span class="setting__icon" data-icon="pageFooter" data-size="22" aria-hidden="true"></span>
             <div class="setting__text">
               <h2 id="footer-title-row">Update Footer</h2>
-              <p>Update the current design of the footer on the PDF.</p>
+              <p>Update the footer printed at the bottom of quotation PDFs.</p>
             </div>
             <button class="button setting__action" type="button" id="open-footer">Update Footer</button>
           </div>
@@ -153,7 +165,47 @@ page_start(['title' => 'Settings', 'page' => 'settings', 'access' => 'settings',
     </main>
 <?php page_shell_end(); ?>
 
-  <!-- Footer editor (administrator only) -->
+  <!-- Confirmation code for personal-detail changes -->
+  <dialog class="modal" id="profile-code-dialog" aria-labelledby="profile-code-title">
+    <form id="profile-code-form" novalidate>
+      <div class="modal__body">
+        <h2 id="profile-code-title">Confirm your changes</h2>
+        <p class="modal__lead" id="profile-code-lead">Enter the 6-digit confirmation code we e-mailed you.</p>
+        <div class="field">
+          <label for="profile-code">Confirmation code</label>
+          <input class="input" id="profile-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" aria-describedby="profile-code-error">
+          <p class="field__error" id="profile-code-error" hidden></p>
+        </div>
+        <button class="text-btn" type="button" id="profile-code-resend">Send a new code</button>
+      </div>
+      <div class="modal__foot">
+        <button class="button button--ghost" type="button" data-close>Cancel</button>
+        <button class="button" type="submit" id="profile-code-submit">Confirm &amp; save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Quotation terms editor (administrator only) -->
+  <dialog class="modal" id="terms-dialog" data-admin-only aria-labelledby="terms-dialog-title">
+    <form id="terms-form" novalidate>
+      <div class="modal__body">
+        <h2 id="terms-dialog-title">Update Terms &amp; Conditions</h2>
+        <p class="modal__lead">Enter one clause per line. These terms appear in quotation previews and PDFs. The existing footer is unchanged.</p>
+
+        <div class="field">
+          <label for="terms-text">Terms &amp; Conditions</label>
+          <textarea class="input input--area" id="terms-text" rows="7" maxlength="2000" required aria-describedby="terms-error"></textarea>
+          <p class="field__error" id="terms-error" hidden></p>
+        </div>
+      </div>
+      <div class="modal__foot">
+        <button class="button button--ghost" type="button" data-close>Cancel</button>
+        <button class="button" type="submit">Save Terms</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- PDF footer editor (administrator only) -->
   <dialog class="modal" id="footer-dialog" data-admin-only aria-labelledby="footer-dialog-title">
     <form id="footer-form" novalidate>
       <div class="modal__body">

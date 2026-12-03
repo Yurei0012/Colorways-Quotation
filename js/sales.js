@@ -87,7 +87,7 @@
     if (fromInput.value) query.set("from", fromInput.value);
     if (toInput.value) query.set("to", toInput.value);
     try {
-      await api.download("GET", `/sales/pdf${query.toString() ? `?${query}` : ""}`, undefined, "Sales-Report.pdf");
+      await api.download("GET", `/sales/pdf${query.toString() ? `?${query}` : ""}`, undefined, `SalesReport_${new Date().getFullYear()}-${pad(new Date().getMonth() + 1)}-${pad(new Date().getDate())}.pdf`);
     } catch (error) {
       reportError(error, "Could not export the sales report.");
     }

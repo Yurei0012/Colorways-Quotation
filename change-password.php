@@ -30,11 +30,12 @@ public_start(['title' => 'Choose a new password', 'bodyclass' => 'page-forgot', 
         <div class="field">
           <label for="new-password">New password</label>
           <div class="input-wrap">
-            <input class="input" id="new-password" type="password" autocomplete="new-password" aria-describedby="new-password-error">
+            <input class="input" id="new-password" type="password" autocomplete="new-password" aria-describedby="new-password-hint new-password-error">
             <button class="eye" type="button" data-toggle-password="new-password" aria-label="Show password" aria-pressed="false">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><line class="slash" x1="4" y1="20" x2="20" y2="4"/></svg>
             </button>
           </div>
+          <p class="subtitle" id="new-password-hint">Use at least 8 characters, including an uppercase letter, a number, and a special symbol.</p>
           <p class="field__error" id="new-password-error" hidden></p>
         </div>
 

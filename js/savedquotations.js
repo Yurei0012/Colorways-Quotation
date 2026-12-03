@@ -5,13 +5,18 @@
   const app = window.Colorways;
   if (!app) return;
 
-  const { $, escapeHtml, toast, api, reportError, isAdmin } = app;
+  const { $, escapeHtml, toast, api, reportError, isAdmin, confirm: askConfirm } = app;
   const canEditQuotations = () => {
     const session = window.ColorwaysAuth && window.ColorwaysAuth.session();
     return Boolean(session && (session.role === "admin" || session.access?.quotation));
   };
   const STATUSES = ["Pending", "Ordered", "Sent", "Cancelled"];
+  const DEFAULT_TERMS = [
+    "1. Prices quoted herein are valid for thirty (30) days from the date of this quotation unless otherwise stated.",
+    "2. Delivery lead time is 1-3 days depending on order volume, and may take up to 7 days for bulk orders.",
+  ];
   let footer = null; // PDF footer chosen in Settings
+  let terms = DEFAULT_TERMS;
   let loaded = false;
 
   function normaliseQuotation(quotation, index) {
@@ -36,7 +41,6 @@
   const searchInput = $("#saved-search");
   const sortSelect = $("#saved-sort");
   const statusDialog = $("#status-dialog");
-  const revisionDialog = $("#revision-dialog");
   const deleteDialog = $("#delete-dialog");
   const pdfPreviewDialog = $("#pdf-preview-dialog");
   const pdfPagesHost = $("#pdf-preview-pages");
@@ -122,14 +126,14 @@
         <table class="saved-document-table"><thead><tr><th>QTY</th><th>UOM</th><th>ITEM</th><th>DESCRIPTION</th><th>UNIT PRICE</th><th>TOTAL PRICE</th></tr></thead><tbody>${itemRows}</tbody></table>
         <p class="saved-document-nothing">**** NOTHING FOLLOWS ****</p>
         <div class="saved-document-total"><strong>TOTAL QUOTED PRICE:</strong><strong>${documentMoney(quotation.total)}</strong></div>
-        <div class="saved-document-terms"><strong>TERMS AND CONDITIONS:</strong><p>1. Prices quoted herein are valid for thirty (30) days from the date of this quotation unless otherwise stated.</p><p>2. Delivery lead time is 1-3 days depending on order volume, and may take up to 7 days for bulk orders.</p></div>
+        <div class="saved-document-terms"><strong>TERMS AND CONDITIONS:</strong>${terms.map((term) => `<p>${esc(term)}</p>`).join("")}</div>
         <div class="saved-document-signature"><strong>RYUJI S. FLORENDO</strong><span>COLORWAYS OFFICE AND SCHOOL SUPPLIES</span></div>
         <p class="saved-document-generated">*** THIS IS SYSTEM GENERATED QUOTATION ***</p>
       </div>`;
   }
 
   function documentMoney(value) {
-    return `P${Number(value || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    return `PHP ${Number(value || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   }
 
   function footerMarkup(page, pages) {
@@ -156,7 +160,7 @@
       <table class="pdf-line-items pdf-reference-table"><thead><tr><th>QTY</th><th>UOM</th><th>ITEM</th><th>DESCRIPTION</th><th>UNIT PRICE</th><th>TOTAL PRICE</th></tr></thead><tbody>${itemRows || emptyRow}</tbody></table>
       ${isLastPage ? `<p class="pdf-reference-nothing">**** NOTHING FOLLOWS ****</p>
       <section class="pdf-reference-total"><strong>TOTAL QUOTED PRICE:</strong><strong>${documentMoney(quotation.total)}</strong></section>
-      <section class="pdf-reference-terms"><strong>TERMS AND CONDITIONS:</strong><p>1. Prices quoted herein are valid for thirty (30) days from the date of this quotation unless otherwise stated.</p><p>2. Delivery lead time is 1-3 days depending on order volume, and may take up to 7 days for bulk orders.</p></section>
+      <section class="pdf-reference-terms"><strong>TERMS AND CONDITIONS:</strong>${terms.map((term) => `<p>${esc(term)}</p>`).join("")}</section>
       <section class="pdf-reference-signature"><strong>RYUJI S. FLORENDO</strong><span>COLORWAYS OFFICE AND SCHOOL SUPPLIES</span></section>
       <p class="pdf-reference-generated">*** THIS IS SYSTEM GENERATED QUOTATION ***</p>` : ""}
       ${footerMarkup(pageIndex + 1, pageCount)}
@@ -200,7 +204,6 @@
     $("#delete-current").disabled = !quotation;
     $("#print-preview").disabled = !quotation;
     $("#edit-current").disabled = !quotation || !canEditQuotations();
-    $("#request-revision").disabled = !quotation;
     $("#preview-client").textContent = quotation?.client || "Select a quotation";
     $("#preview-number").textContent = quotation ? `QT-${quotation.quotationNo}` : "";
     renderApproval(quotation);
@@ -431,8 +434,24 @@
     event.preventDefault();
     const quotation = selectedQuotation();
     if (!quotation) return;
+    const newStatus = $("#status-value").value;
+    if (quotation.status === "Ordered" && newStatus !== "Ordered") {
+      const confirmed = await askConfirm({
+        title: "Are you sure you want to change the status of this quotation?",
+        message: "Changing the status of a quotation that is currently marked as Ordered may affect the sales records associated with it.\n\nDo you want to proceed?",
+        confirmText: "Proceed",
+        cancelText: "Cancel",
+        danger: true,
+      });
+      if (!confirmed) {
+        $("#status-value").value = quotation.status;
+        return;
+      }
+    }
     try {
-      quotation.status = (await api.patch(`/quotations/${quotation.id}/status`, { status: $("#status-value").value })).status;
+      const payload = { status: newStatus };
+      if (quotation.status === "Ordered" && newStatus !== "Ordered") payload.confirmed = true;
+      quotation.status = (await api.patch(`/quotations/${quotation.id}/status`, payload)).status;
     } catch (error) {
       reportError(error);
       return;
@@ -440,29 +459,6 @@
     statusDialog.close();
     render();
     toast("Quotation status updated.");
-  });
-
-  $("#request-revision").addEventListener("click", () => {
-    const quotation = selectedQuotation();
-    if (!quotation) return;
-    $("#revision-quotation-label").textContent = `QT-${quotation.quotationNo} · ${quotation.client}`;
-    $("#revision-message").value = quotation.revisionRequest || "";
-    revisionDialog.showModal();
-  });
-  $("#revision-form").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const quotation = selectedQuotation();
-    const note = $("#revision-message").value.trim();
-    if (!quotation || !note) return;
-    try {
-      await api.post(`/quotations/${quotation.id}/revision`, { note });
-    } catch (error) {
-      reportError(error);
-      return;
-    }
-    quotation.revisionRequest = note;
-    revisionDialog.close();
-    toast("Revision request saved.");
   });
 
   $("#delete-selected").addEventListener("click", () => selectedId && askDelete(selectedId));
@@ -493,10 +489,11 @@
 
   if (!isAdmin) $("#th-action").remove();
   render();
-  Promise.all([api.get("/quotations"), api.get("/settings/footer")])
-    .then(([q, f]) => {
+  Promise.all([api.get("/quotations"), api.get("/settings/footer"), api.get("/settings/terms")])
+    .then(([q, f, t]) => {
       quotations = q.quotations.map(normaliseQuotation).filter(Boolean);
       footer = f.footer;
+      terms = Array.isArray(t.terms) && t.terms.length ? t.terms : DEFAULT_TERMS;
       selectedId = visibleQuotations()[0]?.id || null;
     })
     .catch((error) => reportError(error))

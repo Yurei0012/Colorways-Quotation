@@ -7,5 +7,8 @@ Options -Indexes
   Require all denied
 </FilesMatch>
 
+# Never expose repository metadata, including Git object history.
+RedirectMatch 403 (?i)/\.git(?:/|$)
+
 # Keep helper folders private even when Apache serves the project
 RedirectMatch 403 (?i)/(vendor|includes|backend)(/|$)

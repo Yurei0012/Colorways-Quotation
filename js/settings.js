@@ -1,14 +1,14 @@
-/* Settings page — personal details, password, backups, PDF footer, dark mode. */
+/* Settings page — personal details, password, backups, quotation terms, dark mode. */
 (() => {
   "use strict";
 
   const app = window.Colorways;
   if (!app) return; // app.js bailed out because nobody is signed in
-  const { $, $$, api, reportError, toast, fieldError, isAdmin } = app;
+  const { $, $$, api, reportError, toast, fieldError, isAdmin, confirm: askConfirm } = app;
   const auth = window.ColorwaysAuth;
   const theme = window.ColorwaysTheme;
 
-  // The PDF footer and session timeout controls are administrator-only; the server enforces these permissions too.
+  // Administrative settings are hidden here, and the server enforces these permissions too.
   if (!isAdmin) {
     $$("[data-admin-only]").forEach((el) => el.remove());
   }
@@ -84,14 +84,154 @@
       return;
     }
 
+    // Confirmation codes are sent to the address on the account now.
+    pendingProfile = { name, email, emailChanged };
+    pendingPassword = null;
+    const sendButton = event.submitter || $("button[type='submit']", personalForm);
+    if (await sendConfirmationCode("profile", sendButton)) openCodeDialog("profile");
+  });
+
+  /* ---------- Confirmation code for personal details ---------- */
+
+  const codeDialog = $("#profile-code-dialog");
+  const codeForm = $("#profile-code-form");
+  const codeInput = $("#profile-code");
+  const resendCodeButton = $("#profile-code-resend");
+  let pendingProfile = null;
+  let pendingPassword = null;
+  let sendingCode = false;
+  let codeCooldownTimer = null;
+
+  function startCodeCooldown(seconds = 60) {
+    const until = Date.now() + seconds * 1000;
+    clearInterval(codeCooldownTimer);
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+      if (!left) {
+        clearInterval(codeCooldownTimer);
+        codeCooldownTimer = null;
+        resendCodeButton.disabled = false;
+        resendCodeButton.textContent = "Send a new code";
+        return;
+      }
+      resendCodeButton.disabled = true;
+      resendCodeButton.textContent = `Resend in ${left}s`;
+    };
+    tick();
+    codeCooldownTimer = setInterval(tick, 250);
+  }
+
+  async function sendConfirmationCode(purpose, triggerButton) {
+    if (sendingCode) return false;
+    sendingCode = true;
+    const oldLabel = triggerButton ? triggerButton.textContent : "";
+    if (triggerButton) {
+      triggerButton.disabled = true;
+      triggerButton.textContent = "Sending code…";
+    }
     try {
-      await auth.updateProfile({ name, email });
+      const endpoint = purpose === "password" ? "/profile/password/send-code" : "/profile/send-code";
+      const result = await api.post(endpoint, {});
+      startCodeCooldown();
+      toast(`A confirmation code was sent to ${result.sentTo}.`, 5000);
+      $("#profile-code-lead").textContent = `Enter the 6-digit code we sent to ${result.sentTo}. It expires in 10 minutes.`;
+      return true;
     } catch (error) {
-      if (error.status === 409) fieldError(emailInput, error.message);
-      else reportError(error);
+      if (error.data && error.data.retryAfter) startCodeCooldown(error.data.retryAfter);
+      reportError(error);
+      return false;
+    } finally {
+      sendingCode = false;
+      if (triggerButton && triggerButton !== resendCodeButton) {
+        triggerButton.disabled = false;
+        triggerButton.textContent = oldLabel;
+      } else if (triggerButton === resendCodeButton && !codeCooldownTimer) {
+        triggerButton.disabled = false;
+        triggerButton.textContent = oldLabel;
+      }
+    }
+  }
+
+  function openCodeDialog(purpose) {
+    codeInput.value = "";
+    fieldError(codeInput, "");
+    $("#profile-code-title").textContent = purpose === "password" ? "Confirm your password change" : "Confirm your changes";
+    $("#profile-code-submit").textContent = purpose === "password" ? "Confirm & change password" : "Confirm & save";
+    codeDialog.showModal();
+    codeInput.focus();
+  }
+
+  codeInput.addEventListener("input", () => {
+    codeInput.value = codeInput.value.replace(/\D/g, "").slice(0, 6);
+    fieldError(codeInput, "");
+  });
+
+  resendCodeButton.addEventListener("click", async () => {
+    const purpose = pendingPassword ? "password" : "profile";
+    if (await sendConfirmationCode(purpose, resendCodeButton)) { codeInput.value = ""; codeInput.focus(); }
+  });
+
+  codeForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!pendingProfile && !pendingPassword) return;
+    const code = codeInput.value.trim();
+    if (code.length !== 6) {
+      fieldError(codeInput, "Enter the 6-digit code.");
+      codeInput.focus();
+      return;
+    }
+    if (pendingPassword) {
+      const { current, password } = pendingPassword;
+      const submit = $("#profile-code-submit");
+      submit.disabled = true;
+      try {
+        await auth.changePassword(current, password, code);
+      } catch (error) {
+        if (error.status === 400 && /current password/i.test(error.message)) {
+          codeDialog.close();
+          fieldError(currentPassword, error.message);
+          currentPassword.focus();
+        } else if (error.status === 400) {
+          fieldError(codeInput, error.message);
+          codeInput.focus();
+        } else {
+          reportError(error);
+        }
+        return;
+      } finally {
+        submit.disabled = false;
+      }
+
+      pendingPassword = null;
+      codeDialog.close();
+      passwordForm.reset();
+      toast("Password changed. Use it the next time you sign in.", 4000);
       return;
     }
 
+    const { name, email, emailChanged } = pendingProfile;
+    const submit = $("#profile-code-submit");
+    submit.disabled = true;
+    try {
+      await auth.updateProfile({ name, email, code });
+    } catch (error) {
+      if (error.status === 409) {
+        codeDialog.close();
+        fieldError(emailInput, error.message);
+        emailInput.focus();
+      } else if (error.status === 400) {
+        fieldError(codeInput, error.message);
+        codeInput.focus();
+      } else {
+        reportError(error);
+      }
+      return;
+    } finally {
+      submit.disabled = false;
+    }
+
+    pendingProfile = null;
+    codeDialog.close();
     $$("[data-user-email]").forEach((el) => { el.textContent = email; });
     $$("[data-user-initial]").forEach((el) => { el.textContent = email.charAt(0).toUpperCase(); });
     toast(emailChanged ? `Saved. Sign in with ${email} from now on.` : "Personal details saved.", emailChanged ? 5000 : 2600);
@@ -117,20 +257,10 @@
 
     if (focusFirstInvalid(passwordForm)) return;
 
-    try {
-      await auth.changePassword(currentPassword.value, newPassword.value);
-    } catch (error) {
-      if (error.status === 400 && /current password/i.test(error.message)) {
-        fieldError(currentPassword, error.message);
-        currentPassword.focus();
-      } else {
-        reportError(error);
-      }
-      return;
-    }
-
-    passwordForm.reset();
-    toast("Password changed. Use it the next time you sign in.", 4000);
+    pendingProfile = null;
+    pendingPassword = { current: currentPassword.value, password: newPassword.value };
+    const sendButton = event.submitter || $("button[type='submit']", passwordForm);
+    if (await sendConfirmationCode("password", sendButton)) openCodeDialog("password");
   });
 
   /* ---------- Available to everyone ---------- */
@@ -141,9 +271,11 @@
 
   const backupButton = $("#download-backup");
   if (backupButton) backupButton.addEventListener("click", async () => {
-    if (!window.confirm(
-      "Create a full database backup? This may take a moment, but users can continue working. The SQL file contains all database records; store it securely."
-    )) return;
+    if (!await askConfirm({
+      title: "Create a database backup?",
+      message: "This may take a moment, but users can continue working. The SQL file contains all database records; store it securely.",
+      confirmText: "Create backup",
+    })) return;
 
     backupButton.disabled = true;
     try {
@@ -195,6 +327,52 @@
     api.post("/logs", { activity: "Opened Backup Email Draft" }).catch(() => {});
     toast("Gmail draft opened. Attach your backup before sending.", 4000);
   });
+
+  /* ---------- Quotation terms (administrator only) ---------- */
+
+  function initTermsEditor() {
+    const termsDialog = $("#terms-dialog");
+    const termsForm = $("#terms-form");
+    const termsText = $("#terms-text");
+
+    $("#open-terms").addEventListener("click", async () => {
+      if (!requireAdmin()) return;
+      let saved;
+      try {
+        saved = await api.get("/settings/terms");
+      } catch (error) {
+        reportError(error);
+        return;
+      }
+      termsText.value = saved.terms.join("\n");
+      fieldError(termsText, "");
+      termsDialog.showModal();
+      termsText.focus();
+    });
+
+    termsText.addEventListener("input", () => fieldError(termsText, ""));
+
+    termsForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (!requireAdmin()) return;
+      const text = termsText.value.trim();
+      if (!text) {
+        fieldError(termsText, "Enter at least one term.");
+        termsText.focus();
+        return;
+      }
+      try {
+        await api.put("/settings/terms", { text });
+      } catch (error) {
+        reportError(error);
+        return;
+      }
+      termsDialog.close();
+      toast("Terms and conditions updated.");
+    });
+  }
+
+  if (isAdmin) initTermsEditor();
 
   /* ---------- PDF footer (administrator only) ---------- */
 
@@ -257,7 +435,11 @@
       event.preventDefault();
       if (!requireAdmin()) return;
       try {
-        await api.put("/settings/footer", { text: footerText.value.trim(), align: footerAlign.value, pageNumbers: footerPages.checked });
+        await api.put("/settings/footer", {
+          text: footerText.value.trim(),
+          align: footerAlign.value,
+          pageNumbers: footerPages.checked,
+        });
       } catch (error) {
         reportError(error);
         return;
@@ -265,7 +447,7 @@
       footerDialog.close();
       toast("Footer updated.");
     });
-  } // end initFooterEditor
+  }
 
   if (isAdmin) initFooterEditor();
 

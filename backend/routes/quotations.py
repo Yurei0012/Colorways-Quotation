@@ -1,6 +1,7 @@
 import json
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from html import escape as escape_html
 
 from flask import Blueprint, Response, current_app, jsonify
 
@@ -79,12 +80,13 @@ def _next_number(db):
     return str(n)
 
 
-def _lines(db, data, previous=None):
+def _lines(db, data, previous=None, allow_out_of_stock_ids=()):
     raw = data.get("items")
     if not isinstance(raw, list) or not raw:
         fail("Add at least one item before saving the quotation.")
     wholesale = bool(data.get("wholesale"))
     previous = previous or {}
+    allowed_out_of_stock = {str(item_id) for item_id in allow_out_of_stock_ids}
     out = []
     for n, line in enumerate(raw[:500]):
         if not isinstance(line, dict):
@@ -92,6 +94,8 @@ def _lines(db, data, previous=None):
         qty = to_int(line.get("qty"), "Quantity", 1, 1_000_000)
         sent = to_money(line.get("unitPrice"), "Unit price")
         stock = db.one("SELECT * FROM inventory_items WHERE id = %s", (line.get("itemId"),)) if str(line.get("itemId") or "").isdigit() else None
+        if stock and int(stock["stock"]) <= 0 and str(stock["id"]) not in allowed_out_of_stock:
+            fail(f"{stock['name']} is out of stock and cannot be quoted.", 409)
         price = sent
         if stock:
             live = Decimal(str(stock["wholesale_price"] if wholesale else stock["retail_price"]))
@@ -129,10 +133,15 @@ def _footer(db):
     return read_footer(db)
 
 
+def _terms(db):
+    from routes.misc import _terms as read_terms
+    return read_terms(db)
+
+
 def _pdf_for(db, q):
     client = db.one("SELECT * FROM clients WHERE id = %s", (q["clientId"],)) if q.get("clientId") else None
     extras = {"tinNumber": client["tin_number"], "landline": client["landline"]} if client else {}
-    return build_pdf(q, _footer(db), extras)
+    return build_pdf(q, _footer(db), extras, _terms(db))
 
 
 @bp.post("/quotations")
@@ -178,14 +187,14 @@ def update(qid):
     client = _header(db, data)
     prev = {str(i["item_id"]): Decimal(str(i["unit_price"])) for i in
             db.all("SELECT item_id, unit_price FROM quotation_items WHERE quotation_id = %s", (qid,)) if i["item_id"]}
-    lines = _lines(db, data, prev)
+    ordered_item_ids = {
+        str(i["item_id"]) for i in db.all(
+            "SELECT DISTINCT item_id FROM quotation_items WHERE quotation_id = %s AND item_id IS NOT NULL", (qid,))
+    } if row["status"] == "Ordered" else set()
+    lines = _lines(db, data, prev, ordered_item_ids)
     total = sum((l["amount"] for l in lines), Decimal(0))
     if row["status"] == "Ordered":
-        updated_quantities = {}
-        for line in lines:
-            if line["item_id"] is not None:
-                updated_quantities[line["item_id"]] = updated_quantities.get(line["item_id"], 0) + line["qty"]
-        if _inventory_quantities(db, qid) != updated_quantities:
+        if _inventory_quantities(db, qid) != _line_inventory_quantities(lines):
             fail("Change this quotation from Ordered before changing its inventory items or quantities.", 409)
     same = lambda a, b: (a or "").strip() == (b or "").strip()
     contact = row["contact"] if (same(client["name"], row["client"]) and same(client["company"], row["company"])
@@ -221,6 +230,15 @@ def _inventory_quantities(db, qid):
         (qid,),
     )
     return {int(row["item_id"]): int(row["qty"]) for row in rows}
+
+
+def _line_inventory_quantities(lines):
+    quantities = {}
+    for line in lines:
+        if line["item_id"] is not None:
+            item_id = int(line["item_id"])
+            quantities[item_id] = quantities.get(item_id, 0) + line["qty"]
+    return quantities
 
 
 def _change_status(db, row, status):
@@ -263,25 +281,17 @@ def _change_status(db, row, status):
 @require(admin=True)
 def set_status(qid):
     db = get_db()
-    row, status = _existing(db, qid), s(body(), "status")
+    data = body()
+    row, status = _existing(db, qid), s(data, "status")
     if status not in STATUSES:
         fail("Choose a valid status.")
+    if row["status"] == "Ordered" and status != "Ordered" and data.get("confirmed") is not True:
+        fail("Confirm the status change before changing this ordered quotation.", 409)
     _change_status(db, row, status)
     log("Updated Quotation Status", "Quotations", f"QT-{row['quotation_no']} ({row['company']}): {row['status']} → {status}.")
     notify("quotation", f"QT-{row['quotation_no']} status updated", f"{actor_name()} changed its status to {status}.",
            "savedquotations.php")
     return jsonify(ok=True, status=status)
-
-
-@bp.post("/quotations/<qid>/revision")
-@require("saved", "quotation")
-def revision(qid):
-    db = get_db()
-    row, note = _existing(db, qid), s(body(), "note", 500, True, "what needs to change")
-    db.run("UPDATE quotations SET revision_request = %s, updated_at = %s WHERE id = %s", (note, now_str(), row["id"]))
-    log("Requested Quotation Revision", "Quotations", f"QT-{row['quotation_no']} ({row['company']}).\nRequested change: {note}")
-    notify("revision", f"Revision requested for QT-{row['quotation_no']}", f"{actor_name()}: {note}", "savedquotations.php")
-    return jsonify(ok=True)
 
 
 # ---------------------------------------------------------------- approval + e-mail
@@ -347,13 +357,7 @@ def send(qid):
     text = (f"{greeting}\n\n{note + chr(10) + chr(10) if note else ''}Please find attached our quotation QT-{q['quotationNo']} dated {q['date']} "
             f"for {len(q['items'])} item(s), total ₱{q['total']:,.2f}. It is valid until {q['validUntil']}.\n\nThank you,\n"
             "Colorways Office and School Supplies\n(046) 4873741 / 09660042202")
-    rows = "".join(f"<tr><td>{i['qty']} {i['uom']}</td><td>{i['name']}</td><td align='right'>₱{i['unitPrice']:,.2f}</td>"
-                   f"<td align='right'>₱{i['amount']:,.2f}</td></tr>" for i in q["items"])
-    html = (f"<p>{greeting}</p>" + (f"<p>{note}</p>" if note else "") +
-            f"<p>Please find attached our quotation <b>QT-{q['quotationNo']}</b> dated {q['date']}. It is valid until {q['validUntil']}.</p>"
-            f"<table cellpadding='6' style='border-collapse:collapse;border:1px solid #ddd'><tr><th>Qty</th><th>Item</th><th>Unit</th><th>Total</th></tr>{rows}"
-            f"<tr><td colspan='3' align='right'><b>Total</b></td><td align='right'><b>₱{q['total']:,.2f}</b></td></tr></table>"
-            "<p>Thank you,<br>Colorways Office and School Supplies<br>(046) 4873741 / 09660042202</p>")
+    html = _quotation_email_html(q, note)
     try:
         send_mail(to, subject, text, html, [(f"Quotation-QT-{q['quotationNo']}.pdf", pdf, "application/pdf")])
     except MailError as exc:
@@ -368,6 +372,20 @@ def send(qid):
     if me["role"] != "admin":
         notify("sent", f"QT-{q['quotationNo']} was e-mailed", f"{actor_name()} sent it to {to}.", "savedquotations.php")
     return jsonify(quotation=load_all(db, "WHERE id = %s", (row["id"],))[0])
+
+
+def _quotation_email_html(q, note):
+    greeting = escape_html(f"Dear {q['client']},")
+    safe_note = escape_html(note)
+    rows = "".join(f"<tr><td>{escape_html(str(i['qty']))} {escape_html(str(i['uom']))}</td>"
+                   f"<td>{escape_html(str(i['name']))}</td><td align='right'>₱{i['unitPrice']:,.2f}</td>"
+                   f"<td align='right'>₱{i['amount']:,.2f}</td></tr>" for i in q["items"])
+    return (f"<p>{greeting}</p>" + (f"<p>{safe_note}</p>" if note else "") +
+            f"<p>Please find attached our quotation <b>QT-{escape_html(str(q['quotationNo']))}</b> "
+            f"dated {escape_html(str(q['date']))}. It is valid until {escape_html(str(q['validUntil']))}.</p>"
+            f"<table cellpadding='6' style='border-collapse:collapse;border:1px solid #ddd'><tr><th>Qty</th><th>Item</th><th>Unit</th><th>Total</th></tr>{rows}"
+            f"<tr><td colspan='3' align='right'><b>Total</b></td><td align='right'><b>₱{q['total']:,.2f}</b></td></tr></table>"
+            "<p>Thank you,<br>Colorways Office and School Supplies<br>(046) 4873741 / 09660042202</p>")
 
 
 def _pdf_response(pdf, number):
@@ -391,9 +409,21 @@ def download_draft():
     """PDF of a quotation that hasn't been saved yet (the Download button in the quotation preview)."""
     db, data = get_db(), body()
     client = _header(db, data)
-    lines = _lines(db, data)
+    ordered = db.one("SELECT * FROM quotations WHERE id = %s AND status = %s",
+                     (data.get("quotationId"), "Ordered")) if str(data.get("quotationId") or "").isdigit() else None
+    ordered_item_ids = set()
+    if ordered and int(ordered["client_id"]) == int(client["id"]):
+        ordered_item_ids = {
+            str(i["item_id"]) for i in db.all(
+                "SELECT DISTINCT item_id FROM quotation_items WHERE quotation_id = %s AND item_id IS NOT NULL",
+                (ordered["id"],))
+        }
+    lines = _lines(db, data, allow_out_of_stock_ids=ordered_item_ids)
+    if ordered_item_ids and _inventory_quantities(db, ordered["id"]) != _line_inventory_quantities(lines):
+        fail("An Ordered quotation's inventory items and quantities cannot be changed.", 409)
     today = datetime.now(timezone.utc).date()
-    q = {"quotationNo": data.get("quotationNo") if str(data.get("quotationNo") or "").isdigit() else "DRAFT", "client": client["name"],
+    q = {"quotationNo": ordered["quotation_no"] if ordered_item_ids else
+         data.get("quotationNo") if str(data.get("quotationNo") or "").isdigit() else "DRAFT", "client": client["name"],
          "company": client["company"], "address": client["address"], "mobile": client["mobile"], "designation": client["designation"],
          "clientId": str(client["id"]), "date": long_date(today), "validUntil": long_date(today + timedelta(days=30)),
          "total": float(sum((l["amount"] for l in lines), Decimal(0))), "items": _to_view(lines)}

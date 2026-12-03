@@ -112,6 +112,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_enc TEXT NULL,
   must_change TINYINT NOT NULL DEFAULT 0,
   last_seen DATETIME NULL,
+  session_version INT NOT NULL DEFAULT 0,
   access_quotation TINYINT NOT NULL DEFAULT 0,
   access_inventory TINYINT NOT NULL DEFAULT 0,
   access_saved TINYINT NOT NULL DEFAULT 0,
@@ -149,6 +150,7 @@ CREATE TABLE IF NOT EXISTS inventory_items (
   special_price DECIMAL(12,2) NOT NULL DEFAULT 0,
   supplier_link VARCHAR(500) NOT NULL DEFAULT '',
   threshold INT NOT NULL DEFAULT 8,
+  stock_alert_state VARCHAR(8) NOT NULL DEFAULT 'normal',
   notes TEXT NULL,
   image {long_text} NULL,
   sort_order INT NOT NULL DEFAULT 0,
@@ -253,6 +255,21 @@ CREATE TABLE IF NOT EXISTS password_resets (
   used TINYINT NOT NULL DEFAULT 0,
   created_at DATETIME NOT NULL
 ){tail};
+CREATE TABLE IF NOT EXISTS profile_codes (
+  id {pk},
+  user_id INT NOT NULL,
+  purpose VARCHAR(32) NOT NULL DEFAULT 'profile',
+  code_hash VARCHAR(255) NOT NULL,
+  expires_at DATETIME NOT NULL,
+  attempts INT NOT NULL DEFAULT 0,
+  used TINYINT NOT NULL DEFAULT 0,
+  created_at DATETIME NOT NULL
+){tail};
+CREATE TABLE IF NOT EXISTS revoked_tokens (
+  token_id VARCHAR(64) NOT NULL PRIMARY KEY,
+  expires_at DATETIME NOT NULL,
+  revoked_at DATETIME NOT NULL
+){tail};
 CREATE TABLE IF NOT EXISTS archive (
   id {pk},
   entity_type VARCHAR(30) NOT NULL,
@@ -272,6 +289,7 @@ CREATE TABLE IF NOT EXISTS archive (
         "CREATE INDEX idx_logs_at ON activity_logs (logged_at)",
         "CREATE INDEX idx_archive_type ON archive (entity_type)",
         "CREATE INDEX idx_notifications_user ON notifications (user_id, read_at)",
+        "CREATE INDEX idx_revoked_tokens_expiry ON revoked_tokens (expires_at)",
     ]
     return [s.strip() for s in tables.split(";") if s.strip()], indexes
 
@@ -285,6 +303,9 @@ def schema_sql(engine="mysql"):
 MIGRATIONS = [
     ("users", "must_change", "TINYINT NOT NULL DEFAULT 0"),
     ("users", "last_seen", "DATETIME NULL"),
+    ("users", "session_version", "INT NOT NULL DEFAULT 0"),
+    ("inventory_items", "stock_alert_state", "VARCHAR(8) NOT NULL DEFAULT 'normal'"),
+    ("profile_codes", "purpose", "VARCHAR(32) NOT NULL DEFAULT 'profile'"),
     ("clients", "company_code", "VARCHAR(20) NOT NULL DEFAULT ''"),
     ("clients", "tin_number", "VARCHAR(40) NOT NULL DEFAULT ''"),
     ("clients", "landline", "VARCHAR(40) NOT NULL DEFAULT ''"),
@@ -357,6 +378,7 @@ def close_db(exc=None):
 def init_db(app):
     """Creates the database + tables if missing and the single administrator account."""
     from security import hash_password  # local import: avoids a cycle at start-up
+    from config import validate_initial_admin
 
     cfg = app.config
     if cfg["DB_ENGINE"] == "mysql":
@@ -407,6 +429,7 @@ def init_db(app):
         conn.commit()
 
     if not conn.one("SELECT id FROM users WHERE role = %s", ("admin",)):
+        validate_initial_admin(cfg)
         stamp = now_str()
         conn.run(
             "INSERT INTO users (role, account, name, email, password_hash, access_quotation, access_inventory, "

@@ -63,7 +63,6 @@ page_start(['title' => 'Saved Quotations', 'page' => 'saved', 'access' => 'saved
             <h2 id="saved-preview-title">Quotation Preview</h2>
             <div class="saved-preview-client">
               <div><strong id="preview-client">Select a quotation</strong><span id="preview-number"></span><small id="approval-state" class="approval-state"></small></div>
-              <button class="button button--ghost" id="request-revision" type="button" disabled>Request revision</button>
             </div>
           </header>
 
@@ -128,21 +127,6 @@ page_start(['title' => 'Saved Quotations', 'page' => 'saved', 'access' => 'saved
       <div class="modal__foot">
         <button class="button button--ghost" type="button" data-close>Cancel</button>
         <button class="button" type="submit">Save status</button>
-      </div>
-    </form>
-  </dialog>
-
-  <dialog class="modal saved-dialog" id="revision-dialog" aria-labelledby="revision-title">
-    <form id="revision-form">
-      <div class="modal__body">
-        <h2 id="revision-title">Request a revision</h2>
-        <p class="modal__lead" id="revision-quotation-label"></p>
-        <label class="field saved-dialog-field" for="revision-message">What needs to change?</label>
-        <textarea class="input input--area" id="revision-message" rows="4" maxlength="500" required placeholder="Add a short note for the quotation owner"></textarea>
-      </div>
-      <div class="modal__foot">
-        <button class="button button--ghost" type="button" data-close>Cancel</button>
-        <button class="button" type="submit">Send request</button>
       </div>
     </form>
   </dialog>

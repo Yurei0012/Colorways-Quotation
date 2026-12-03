@@ -13,7 +13,7 @@
  */
 require_once __DIR__ . '/env.php';
 
-const COLORWAYS_ASSET_VERSION = '19';
+const COLORWAYS_ASSET_VERSION = '30';
 
 function h($value): string
 {
@@ -52,7 +52,7 @@ function js_tags(array $files): string
     return $out;
 }
 
-/** Tells the browser scripts where the Flask API is. Empty = same host, port 5000. */
+/** Tells the browser scripts where the Flask API is. Empty = same host, port 5001. */
 function api_config_tag(): string
 {
     $api = colorways_env('API_URL', '');

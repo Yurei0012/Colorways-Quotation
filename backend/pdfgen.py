@@ -9,6 +9,7 @@ from reportlab.lib.enums import TA_CENTER, TA_RIGHT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfgen import canvas as rl_canvas
 from reportlab.platypus import HRFlowable, Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
@@ -20,8 +21,32 @@ TERMS = ["1. Prices quoted herein are valid for thirty (30) days from the date o
          "2. Delivery lead time is 1-3 days depending on order volume, and may take up to 7 days for bulk orders."]
 
 
+def _footer_text_lines(text, max_width):
+    """Wrap footer text at glyph boundaries so no rendered line exceeds the page width."""
+    font, size = "Helvetica", 8
+    result = []
+    for paragraph in (str(text).splitlines() or [str(text)]):
+        line = ""
+        for char in paragraph:
+            if line and pdfmetrics.stringWidth(line + char, font, size) > max_width:
+                result.append(line)
+                line = char
+            else:
+                line += char
+        if line or not paragraph:
+            result.append(line)
+    return result
+
+
+def _footer_bottom_margin(footer):
+    footer = footer or {}
+    text_lines = _footer_text_lines(footer.get("text", ""), A4[0] - 36 * mm) if footer.get("text") else []
+    rows = len(text_lines) + int(bool(footer.get("pageNumbers")))
+    return max(24 * mm, (12 + 4 * rows) * mm)
+
+
 def money(value):
-    return f"P{float(value or 0):,.2f}"
+    return f"PHP {float(value or 0):,.2f}"
 
 
 def _logo():
@@ -64,8 +89,9 @@ class _Numbered(rl_canvas.Canvas):
 
     def _draw_footer(self, total):
         f = self.footer or {}
-        lines = ([f["text"]] if f.get("text") else []) + ([f"Page {self._pageNumber} of {total}"] if f.get("pageNumbers") else [])
-        if not lines:
+        text_lines = _footer_text_lines(f.get("text", ""), A4[0] - 36 * mm) if f.get("text") else []
+        page_numbers = bool(f.get("pageNumbers"))
+        if not text_lines and not page_numbers:
             return
         self.setFont("Helvetica", 8)
         self.setFillColor(colors.HexColor("#6b7280"))
@@ -73,12 +99,15 @@ class _Numbered(rl_canvas.Canvas):
         x = {"left": 18 * mm, "center": A4[0] / 2, "right": A4[0] - 18 * mm}[align]
         draw = {"left": self.drawString, "center": self.drawCentredString, "right": self.drawRightString}[align]
         y = 12 * mm
-        for line in reversed(lines):
-            draw(x, y, line[:160])
+        if page_numbers:
+            draw(x, y, f"Page {self._pageNumber} of {total}")
+            y += 4 * mm
+        for line in reversed(text_lines):
+            draw(x, y, line)
             y += 4 * mm
 
 
-def build_pdf(q, footer=None, client=None):
+def build_pdf(q, footer=None, client=None, terms=None):
     client = client or {}
     mono = ParagraphStyle("mono", fontName="Courier", fontSize=8.5, leading=11)
     bold = ParagraphStyle("bold", parent=mono, fontName="Courier-Bold")
@@ -115,12 +144,14 @@ def build_pdf(q, footer=None, client=None):
     story += [table, Spacer(1, 3 * mm), p("**** NOTHING FOLLOWS ****", center), Spacer(1, 4 * mm),
               HRFlowable(width="100%", thickness=0.6, dash=(2, 2), color=colors.HexColor("#444444")),
               p(f"TOTAL QUOTED PRICE:   {money(q['total'])}", ParagraphStyle("t", parent=bold, alignment=TA_RIGHT)), Spacer(1, 6 * mm)]
-    story.append(KeepTogether([p("TERMS AND CONDITIONS:", bold), Spacer(1, 2 * mm)] + [p(t) for t in TERMS] + [
+    terms = TERMS if terms is None else terms
+    story.append(KeepTogether([p("TERMS AND CONDITIONS:", bold), Spacer(1, 2 * mm)] + [p(t) for t in terms] + [
         Spacer(1, 10 * mm), p("RYUJI S. FLORENDO", bold), p(COMPANY), Spacer(1, 10 * mm),
         p("*** THIS IS SYSTEM GENERATED QUOTATION ***", center)]))
 
     buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=14 * mm, bottomMargin=24 * mm,
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=14 * mm,
+                            bottomMargin=_footer_bottom_margin(footer),
                             title=f"Quotation QT-{q['quotationNo']}", author="Colorways")
     canvas_cls = type("FooterCanvas", (_Numbered,), {"footer": footer})
     doc.build(story, canvasmaker=canvas_cls)
@@ -213,5 +244,54 @@ def build_sales_pdf(report):
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm,
                             topMargin=16 * mm, bottomMargin=20 * mm, title="Sales Report", author="Colorways")
     canvas_cls = type("SalesCanvas", (_Numbered,), {"footer": {"pageNumbers": True}})
+    doc.build(story, canvasmaker=canvas_cls)
+    return buf.getvalue()
+
+
+def build_logs_pdf(entries):
+    styles = {
+        "title": ParagraphStyle("LogTitle", fontName="Helvetica-Bold", fontSize=19, leading=23,
+                                textColor=colors.HexColor("#25364a"), spaceAfter=4),
+        "summary": ParagraphStyle("LogSummary", fontName="Helvetica", fontSize=9, leading=12,
+                                  textColor=colors.HexColor("#596579"), spaceAfter=15),
+        "entry": ParagraphStyle("LogEntry", fontName="Helvetica-Bold", fontSize=11, leading=14,
+                                textColor=colors.HexColor("#25364a"), spaceAfter=4),
+        "meta": ParagraphStyle("LogMeta", fontName="Helvetica", fontSize=8.5, leading=12,
+                               textColor=colors.HexColor("#596579"), spaceAfter=7),
+        "detail": ParagraphStyle("LogDetail", fontName="Helvetica", fontSize=9.5, leading=13,
+                                 textColor=colors.HexColor("#30343b"), spaceAfter=8),
+    }
+
+    def paragraph_text(value):
+        return escape(str(value or "")).replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br/>")
+
+    generated = datetime.now(timezone.utc).strftime("%B %d, %Y %I:%M %p UTC")
+    story = [
+        Paragraph("Activity Log Export", styles["title"]),
+        Paragraph(f"{len(entries)} entries · Exported {generated}", styles["summary"]),
+    ]
+
+    for number, entry in enumerate(entries, start=1):
+        timestamp = datetime.strptime(entry["at"], "%Y-%m-%dT%H:%M:%SZ").strftime("%B %d, %Y %I:%M:%S %p UTC")
+        story.append(KeepTogether([
+            Paragraph(f"{number:02d}. {paragraph_text(entry['activity'])}", styles["entry"]),
+            Paragraph(
+                f"<b>Employee:</b> {paragraph_text(entry['employee'])} &nbsp;&nbsp; "
+                f"<b>Date and time:</b> {timestamp}<br/>"
+                f"<b>Category:</b> {paragraph_text(entry['category'] or 'Other')} &nbsp;&nbsp; "
+                f"<b>Module:</b> {paragraph_text(entry['module'])}",
+                styles["meta"],
+            ),
+        ]))
+        details = entry.get("detail") or "No further details recorded."
+        story.append(Paragraph(f"<b>Details:</b><br/>{paragraph_text(details)}", styles["detail"]))
+        story.append(HRFlowable(width="100%", thickness=0.4, color=colors.HexColor("#dce2e8"),
+                                spaceBefore=2, spaceAfter=10))
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=20 * mm, rightMargin=20 * mm,
+                            topMargin=18 * mm, bottomMargin=22 * mm,
+                            title="Activity Log Export", author="Colorways")
+    canvas_cls = type("LogCanvas", (_Numbered,), {"footer": {"pageNumbers": True}})
     doc.build(story, canvasmaker=canvas_cls)
     return buf.getvalue()
