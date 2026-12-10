@@ -86,7 +86,7 @@ page_start(['title' => 'Settings', 'page' => 'settings', 'access' => 'settings',
               <h2 id="backup-title">Database backup</h2>
               <p>Save a full SQL backup of all database tables and records to a location you choose. Store the file securely.</p>
             </div>
-            <button class="button setting__action" type="button" id="download-backup">Download</button>
+            <button class="button setting__action" type="button" id="download-backup"><i data-icon="download" data-size="14"></i> Download</button>
           </div>
         </section>
 
@@ -143,6 +143,19 @@ page_start(['title' => 'Settings', 'page' => 'settings', 'access' => 'settings',
             </div>
             <button class="button" type="submit">Save Timeout</button>
           </form>
+        </section>
+
+        <section class="setting" data-admin-only aria-labelledby="login-security-title">
+          <div class="setting__head">
+            <span class="setting__icon" data-icon="shield" data-size="22" aria-hidden="true"></span>
+            <div class="setting__text">
+              <h2 id="login-security-title">Sign-in verification</h2>
+              <p id="login-security-desc">Require all accounts to enter a code sent to their email after their password. Email verification is enabled by default.</p>
+            </div>
+            <button class="switch" type="button" id="login-security-toggle" role="switch" aria-checked="true" aria-labelledby="login-security-title" aria-describedby="login-security-desc">
+              <span class="switch__knob"></span>
+            </button>
+          </div>
         </section>
 
         <!-- Dark mode -->

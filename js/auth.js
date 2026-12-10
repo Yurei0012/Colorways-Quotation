@@ -48,14 +48,24 @@
     return user;
   }
 
-  /** Signs in against the server. Throws an Error (with .restricted for a no-access account). */
-  async function signIn(account, password) {
-    const data = await api.post("/auth/login", { account, password }, { anonymous: true });
+  function saveSignedInSession(data) {
     const user = cleanUser(data.user);
     if (!user || !api.writeSession({ token: data.token, user, settings: data.settings || {}, at: Date.now() })) {
       throw new Error("Your browser is blocking session storage, so sign-in can't continue.");
     }
     return user;
+  }
+
+  /** Verifies credentials and either returns an email-code challenge or completes a trusted login. */
+  async function signIn(account, password, trustedDevice = "") {
+    const data = await api.post("/auth/login", { account, password, trustedDevice }, { anonymous: true });
+    if (data.codeRequired) return { codeRequired: true, sentTo: data.sentTo, resendAfter: data.resendAfter };
+    return { user: saveSignedInSession(data) };
+  }
+
+  async function verifySignIn(account, code, rememberDevice) {
+    const data = await api.post("/auth/login/verify", { account, code, rememberDevice }, { anonymous: true });
+    return { user: saveSignedInSession(data), trustedDeviceToken: data.trustedDeviceToken || "" };
   }
 
   /** Asks the server who this is and refreshes the cached copy. Resolves to the user or null. */
@@ -163,7 +173,7 @@
   }
 
   window.ColorwaysAuth = Object.freeze({
-    signIn, session, refresh, signOut, sessionTimeout, setSessionTimeout, homeFor, pageFor, takeNotice, setNotice, profile, updateProfile, changePassword,
+    signIn, verifySignIn, session, refresh, signOut, sessionTimeout, setSessionTimeout, homeFor, pageFor, takeNotice, setNotice, profile, updateProfile, changePassword,
     accessKeys: Object.freeze(ACCESS_KEYS.slice()), normaliseAccess, RESTRICTED_MESSAGE,
   });
 })();

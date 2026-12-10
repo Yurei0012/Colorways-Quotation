@@ -20,6 +20,13 @@
   const escapeHtml = (value) =>
     String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+  const PERSON_NAME_ERROR = "Use letters, spaces, commas, apostrophes, periods, and hyphens only.";
+  const PERSON_NAME_RE = /^[\p{L}\p{M} ,.'’‘\-‐‑‒–—]+$/u;
+  function isPersonName(value) {
+    const name = String(value ?? "").trim();
+    return PERSON_NAME_RE.test(name) && /\p{L}/u.test(name);
+  }
+
   const PATHS = {
     users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
     grid: '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
@@ -50,6 +57,7 @@
     clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
     bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>',
     download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>',
+    printer: '<path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 14h12v8H6z"/><path d="M18 12h.01"/>',
     send: '<path d="m22 2-11 11"/><path d="M22 2 15 22l-4-9-9-4z"/>',
     expand: '<path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/>',
     shrink: '<path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="m14 10 7-7"/><path d="m3 21 7-7"/>',
@@ -64,6 +72,17 @@
   function hydrateIcons(root = document) {
     $$("[data-icon]", root).forEach((el) => {
       el.innerHTML = icon(el.dataset.icon, Number(el.dataset.size) || 16);
+    });
+  }
+
+  function addActionTooltips(root = document) {
+    const controls = [];
+    if (root.matches && root.matches("button[aria-label], a[aria-label]")) controls.push(root);
+    controls.push(...$$("button[aria-label], a[aria-label]", root));
+    controls.forEach((control) => {
+      if (!control.hasAttribute("title") || !control.getAttribute("title").trim()) {
+        control.setAttribute("title", control.getAttribute("aria-label"));
+      }
     });
   }
 
@@ -209,6 +228,15 @@
 
   renderSidebar();
   hydrateIcons();
+  addActionTooltips();
+  new MutationObserver((changes) => {
+    changes.forEach((change) => {
+      if (change.type === "attributes") addActionTooltips(change.target);
+      else change.addedNodes.forEach((node) => {
+        if (node.nodeType === Node.ELEMENT_NODE) addActionTooltips(node);
+      });
+    });
+  }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-label"] });
 
   // Ask the server who this really is. If an admin changed this account's access (or removed it)
   // since the page opened, the page follows straight away.
@@ -504,5 +532,5 @@
     document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
   })();
 
-  window.Colorways = Object.freeze({ $, $$, icon, hydrateIcons, escapeHtml, toast, confirm: confirmDialog, flash, fieldError, api, reportError, refreshNotifications, ACCESS, WORKSPACES, canOpen, isAdmin, accessMenu });
+  window.Colorways = Object.freeze({ $, $$, icon, hydrateIcons, escapeHtml, toast, confirm: confirmDialog, flash, fieldError, api, reportError, refreshNotifications, ACCESS, WORKSPACES, canOpen, isAdmin, accessMenu, isPersonName, PERSON_NAME_ERROR });
 })();

@@ -9,7 +9,7 @@ page_start(['title' => 'Saved Quotations', 'page' => 'saved', 'access' => 'saved
           <p class="page-head__description">Browse past quotations, review their status, and preview a selected document.</p>
         </div>
         <a class="button button--ghost saved-clients" href="clients.php">
-          <i data-icon="clients" data-size="15"></i> Clients
+          <i data-icon="clients" data-size="15"></i> Edit Clients
         </a>
       </header>
 
@@ -18,17 +18,20 @@ page_start(['title' => 'Saved Quotations', 'page' => 'saved', 'access' => 'saved
           <label class="sr-only" for="saved-search">Search saved quotations</label>
           <i data-icon="search" data-size="22" aria-hidden="true"></i>
           <input id="saved-search" type="search" placeholder="Search" autocomplete="off">
-          <button class="button" type="submit">Search</button>
+          <button class="button button--icon" type="submit" aria-label="Search saved quotations"><i data-icon="search" data-size="16"></i></button>
         </form>
-        <label class="saved-sort">
-          <span>Sort by</span>
-          <select id="saved-sort" aria-label="Sort quotations">
-            <option value="newest">Newest first</option>
-            <option value="oldest">Oldest first</option>
-            <option value="amount-high">Highest amount</option>
-            <option value="amount-low">Lowest amount</option>
-          </select>
-        </label>
+        <div class="saved-toolbar__controls">
+          <label class="saved-sort">
+            <span>Sort by</span>
+            <select id="saved-sort" aria-label="Sort quotations">
+              <option value="newest">Newest first</option>
+              <option value="oldest">Oldest first</option>
+              <option value="amount-high">Highest amount</option>
+              <option value="amount-low">Lowest amount</option>
+            </select>
+          </label>
+          <button class="button button--ghost button--sm" id="saved-deselect-all" type="button" hidden>Deselect all</button>
+        </div>
       </div>
 
       <section class="saved-workspace" aria-label="Saved quotations and preview">
@@ -50,11 +53,26 @@ page_start(['title' => 'Saved Quotations', 'page' => 'saved', 'access' => 'saved
               <tbody id="saved-quotation-rows"></tbody>
             </table>
           </div>
+          <nav class="saved-pagination" id="saved-pagination" aria-label="Saved quotation pages"></nav>
           <footer class="saved-list-footer">
-            <div><strong id="saved-selection-count">0 quotations selected</strong><span>Select a row to preview or edit.</span></div>
-            <button class="button button--danger-outline" id="delete-selected" type="button" disabled>
-              <i data-icon="trash" data-size="14"></i> Delete selected
-            </button>
+            <div class="saved-selection-info">
+              <strong id="saved-selection-count">0 quotations selected</strong>
+              <span>Click rows to select multiple; click a selected row again to deselect.</span>
+            </div>
+            <div class="saved-bulk-actions">
+              <label class="saved-bulk-status">Status
+                <select id="saved-bulk-status" aria-label="Bulk quotation status">
+                  <option value="Pending">Pending</option>
+                  <option value="Ordered">Ordered</option>
+                  <option value="Sent">Sent</option>
+                  <option value="Cancelled">Cancelled</option>
+                </select>
+              </label>
+              <button class="button button--ghost" id="apply-bulk-status" type="button" disabled>Apply status</button>
+              <button class="button button--danger-outline" id="delete-selected" type="button" disabled>
+                <i data-icon="trash" data-size="14"></i> Delete selected
+              </button>
+            </div>
           </footer>
         </section>
 
@@ -71,18 +89,18 @@ page_start(['title' => 'Saved Quotations', 'page' => 'saved', 'access' => 'saved
           </div>
 
           <footer class="saved-preview-actions">
-            <button class="button button--danger-outline" id="delete-current" type="button" disabled>
-              <i data-icon="trash" data-size="14"></i> Delete
+            <button class="button button--danger-outline button--icon" id="delete-current" type="button" aria-label="Delete quotation" disabled>
+              <i data-icon="trash" data-size="16"></i>
             </button>
             <button class="button button--ghost" id="edit-current" type="button" disabled>
               <i data-icon="pencil" data-size="14"></i> Edit quotation
             </button>
             <button class="button button--ghost" id="print-preview" type="button" disabled>
-              <i data-icon="list" data-size="14"></i> Preview Quotation
+              <i data-icon="eye" data-size="14"></i> Preview Quotation
             </button>
           </footer>
           <div class="saved-approval-bar" id="approval-bar" aria-label="Download, approval and e-mail">
-            <button class="button button--ghost" id="download-current" type="button" disabled><i data-icon="download" data-size="14"></i> Download</button>
+            <button class="button button--ghost button--icon" id="download-current" type="button" aria-label="Download quotation" disabled><i data-icon="download" data-size="16"></i></button>
             <button class="button button--ghost" id="request-approval" type="button" disabled>Request approval</button>
             <button class="button" id="approve-current" type="button" hidden>Approve</button>
             <button class="button button--danger-outline" id="reject-current" type="button" hidden>Reject</button>
@@ -99,12 +117,12 @@ page_start(['title' => 'Saved Quotations', 'page' => 'saved', 'access' => 'saved
       <header class="pdf-viewer-toolbar">
         <div class="pdf-viewer-title"><strong>Quotation Preview</strong><span id="pdf-quotation-number"></span></div>
         <div class="pdf-viewer-controls" aria-label="Preview controls">
-          <button class="pdf-control" id="pdf-page-previous" type="button" aria-label="Previous page" disabled>‹</button>
+          <button class="pdf-control" id="pdf-page-previous" type="button" aria-label="Previous page" disabled><i data-icon="back" data-size="14"></i></button>
           <span class="pdf-page-count" id="pdf-page-count" aria-live="polite">1 / 1</span>
-          <button class="pdf-control" id="pdf-page-next" type="button" aria-label="Next page" disabled>›</button>
-          <button class="pdf-print-button" id="pdf-download" type="button">Download</button>
-          <button class="pdf-print-button" id="pdf-print" type="button">Print</button>
-          <button class="pdf-close-button" id="pdf-preview-close" type="button" aria-label="Close preview">×</button>
+          <button class="pdf-control" id="pdf-page-next" type="button" aria-label="Next page" disabled><i data-icon="arrowRight" data-size="14"></i></button>
+          <button class="pdf-print-button pdf-icon-button" id="pdf-download" type="button" aria-label="Download quotation PDF"><i data-icon="download" data-size="16"></i></button>
+          <button class="pdf-print-button pdf-icon-button" id="pdf-print" type="button" aria-label="Print quotation"><i data-icon="printer" data-size="16"></i></button>
+          <button class="pdf-close-button" id="pdf-preview-close" type="button" aria-label="Close preview"><i data-icon="x" data-size="16"></i></button>
         </div>
       </header>
       <div class="pdf-viewer-canvas" id="pdf-preview-pages"></div>

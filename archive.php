@@ -24,7 +24,11 @@ page_start(['title' => 'Archive', 'page' => 'archive', 'role' => 'admin', 'crumb
           </select>
         </div>
         <p class="count" id="count" aria-live="polite"></p>
-        <div class="page-actions">
+        <div class="bulk-bar" id="archive-bulk-bar">
+          <span id="archive-selected-count">0 selected</span>
+          <button class="button button--ghost button--sm" type="button" id="archive-deselect-all" disabled>Deselect all</button>
+          <button class="button button--ghost button--sm" type="button" id="archive-bulk-restore" disabled>Restore selected</button>
+          <button class="button button--danger-outline button--sm" type="button" id="archive-bulk-delete" disabled>Delete selected</button>
           <button class="button button--ghost" type="button" id="empty-archive"><i data-icon="trash" data-size="14"></i> Empty archive</button>
         </div>
       </div>

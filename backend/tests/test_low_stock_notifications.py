@@ -3,8 +3,10 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.dirname(__file__))
 
 from app import create_app
+from auth_flow import call_with_login
 
 app = create_app({
     "DB_ENGINE": "sqlite",
@@ -25,9 +27,7 @@ def check(name, condition, detail=""):
 
 
 def call(method, path, token=None, **kwargs):
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
-    response = getattr(client, method)("/api" + path, headers=headers, **kwargs)
-    return response.status_code, response.get_json(silent=True) or {}
+    return call_with_login(client, method, path, token, **kwargs)
 
 
 admin_login = call("post", "/auth/login", json={

@@ -13,8 +13,14 @@ page_start(['title' => 'Employees', 'page' => 'employees', 'role' => 'admin', 'c
           <input id="search" type="text" placeholder="Search" aria-label="Search employees" autocomplete="off">
         </div>
         <p class="count" id="count" aria-live="polite"></p>
+        <div class="bulk-bar" id="employee-bulk-bar" hidden>
+          <span id="employee-selected-count">0 selected</span>
+          <button class="button button--ghost button--sm" type="button" id="employee-deselect-all">Deselect all</button>
+          <button class="button button--ghost button--sm" type="button" id="employee-bulk-access">Change access</button>
+          <button class="button button--danger-outline button--sm" type="button" id="employee-bulk-delete">Archive selected</button>
+        </div>
         <div class="page-actions">
-          <a class="button" href="log.php"><i data-icon="list" data-size="14"></i> Viewing</a>
+          <a class="button" href="log.php"><i data-icon="list" data-size="14"></i> Activity Logs</a>
         </div>
       </div>
 
@@ -24,6 +30,7 @@ page_start(['title' => 'Employees', 'page' => 'employees', 'role' => 'admin', 'c
             <table class="data">
               <thead>
                 <tr>
+                  <th scope="col" class="col-center select-col"><input id="employee-select-all" type="checkbox" aria-label="Select all filtered employees"></th>
                   <th scope="col">Employee Name</th>
                   <th scope="col">Email</th>
                   <th scope="col">Password reset</th>
@@ -82,6 +89,19 @@ page_start(['title' => 'Employees', 'page' => 'employees', 'role' => 'admin', 'c
       <button class="button button--ghost" type="button" data-close>Cancel</button>
       <button class="button" type="button" id="confirm-delete">Delete</button>
     </div>
+  </dialog>
+  <dialog class="modal" id="employee-access-dialog" aria-labelledby="employee-access-title">
+    <form id="employee-access-form">
+      <div class="modal__body">
+        <h2 id="employee-access-title">Change selected employee access</h2>
+        <p class="modal__lead" id="employee-access-lead"></p>
+        <div class="access-pick__menu" id="employee-bulk-access-menu"></div>
+      </div>
+      <div class="modal__foot">
+        <button class="button button--ghost" type="button" data-close>Cancel</button>
+        <button class="button" type="submit">Apply access</button>
+      </div>
+    </form>
   </dialog>
   <!-- Shown when the e-mail could not be sent: the admin has to hand the temporary password over -->
   <dialog class="modal" id="credentials-dialog" aria-labelledby="credentials-title">

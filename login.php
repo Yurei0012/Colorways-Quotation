@@ -19,7 +19,6 @@ public_start(['title' => 'Sign in', 'js' => 'script.js']);
       <div class="steps">
         <article class="step">
           <div class="step__head">
-            <span class="step__icon step__icon--red" aria-hidden="true">✏️</span>
             <h2>Request</h2>
           </div>
           <p>Submit your needs and tell us what products or services you're looking for.</p>
@@ -27,7 +26,6 @@ public_start(['title' => 'Sign in', 'js' => 'script.js']);
 
         <article class="step">
           <div class="step__head">
-            <span class="step__icon step__icon--yellow" aria-hidden="true">📘</span>
             <h2>Quote</h2>
           </div>
           <p>Review clear pricing and receive a quotation tailored to your requirements.</p>
@@ -35,7 +33,6 @@ public_start(['title' => 'Sign in', 'js' => 'script.js']);
 
         <article class="step">
           <div class="step__head">
-            <span class="step__icon step__icon--blue" aria-hidden="true">🎨</span>
             <h2>Receive</h2>
           </div>
           <p>Review clear pricing and receive a quotation tailored to your requirements.</p>
@@ -86,4 +83,26 @@ public_start(['title' => 'Sign in', 'js' => 'script.js']);
     </section>
 
   </main>
+  <dialog class="auth-code-dialog" id="login-code-dialog" aria-labelledby="login-code-title" aria-describedby="login-code-description">
+    <form id="login-code-form" novalidate>
+      <h2 id="login-code-title">Check your email</h2>
+      <p id="login-code-description">Enter the six-digit sign-in code we sent to your email.</p>
+      <p class="auth-code-dialog__sent" id="login-code-sent"></p>
+      <div class="field">
+        <label for="login-code">Verification code</label>
+        <input class="input" id="login-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" aria-describedby="login-code-error">
+        <p class="field__error" id="login-code-error" hidden></p>
+      </div>
+      <label class="check auth-code-dialog__trust">
+        <input type="checkbox" id="trust-device">
+        Remember this device for 7 days
+      </label>
+      <p class="auth-code-dialog__error" id="login-code-form-error" role="status" aria-live="polite" hidden></p>
+      <div class="auth-code-dialog__actions">
+        <button class="button button--ghost" type="button" id="login-code-cancel">Cancel</button>
+        <button class="text-btn" type="button" id="login-code-resend">Resend code</button>
+        <button class="button" type="submit" id="login-code-submit">Verify &amp; Sign In</button>
+      </div>
+    </form>
+  </dialog>
 <?php public_end(); ?>

@@ -11,8 +11,8 @@ from flask import Blueprint, current_app, g, jsonify, request
 
 from db import get_db, now_str
 from security import (EMAIL_RE, RESTRICTED_MESSAGE, MailError, access_of, body, current_user, fail,
-                      hash_password, log, make_token, public_user, require, s, send_mail, session_timeout_minutes,
-                      login_throttle_check, login_throttle_clear, login_throttle_fail,
+                      email_login_otp_enabled, hash_password, log, make_token, person_name, public_user, require, s,
+                      send_mail, session_timeout_minutes, login_throttle_check, login_throttle_clear, login_throttle_fail,
                       revoke_token, throttle_check, throttle_clear, throttle_fail, verify_password)
 
 bp = Blueprint("auth", __name__, url_prefix="/api")
@@ -54,13 +54,102 @@ def login():
         # Only reveal this once the password was right.
         fail(RESTRICTED_MESSAGE, 403, restricted=True)
 
+    if email_login_otp_enabled():
+        if _is_trusted_device(user["id"], data.get("trustedDevice")):
+            return _complete_login(user)
+        return _send_login_code(user)
+    return _complete_login(user)
+
+
+def _complete_login(user, trusted_device_token=None):
     get_db().run("UPDATE users SET last_seen = %s WHERE id = %s", (now_str(), user["id"]))
     log("Login", "Administration", f"{user['name'] or user['email']} signed in ({user['role']}).", user=user)
-    return jsonify(token=make_token(user), user=public_user(user), settings=_settings())
+    response = {"token": make_token(user), "user": public_user(user), "settings": _settings()}
+    if trusted_device_token:
+        response["trustedDeviceToken"] = trusted_device_token
+    return jsonify(response)
+
+
+def _mask_email(email):
+    local, separator, domain = email.partition("@")
+    return f"{local[:1]}***{separator}{domain}"
+
+
+def _is_trusted_device(user_id, token):
+    if not isinstance(token, str) or not 40 <= len(token) <= 128:
+        return False
+    db = get_db()
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    row = db.one(
+        "SELECT id FROM trusted_devices WHERE user_id = %s AND token_hash = %s AND expires_at > %s",
+        (user_id, token_hash, now_str()),
+    )
+    if not row:
+        return False
+    db.run("UPDATE trusted_devices SET last_used_at = %s WHERE id = %s", (now_str(), row["id"]))
+    return True
+
+
+def _send_login_code(user):
+    db = get_db()
+    cooldown_key = ("login-code-send", user["id"])
+    throttle_key = ("login-code", user["id"])
+    throttle_check(throttle_key)
+    _reserve_code_send(cooldown_key)
+    throttle_fail(throttle_key)
+    code = f"{secrets.randbelow(10 ** 6):06d}"
+    expires = (datetime.now(timezone.utc) + timedelta(minutes=CODE_MINUTES)).strftime("%Y-%m-%d %H:%M:%S")
+    db.run("UPDATE profile_codes SET used = 1 WHERE user_id = %s AND purpose = %s", (user["id"], "login"))
+    db.run(
+        "INSERT INTO profile_codes (user_id, purpose, code_hash, expires_at, created_at) "
+        "VALUES (%s, %s, %s, %s, %s)",
+        (user["id"], "login", _code_hash(user["id"], code), expires, now_str()),
+    )
+    warning = "If you didn't try to sign in, ignore this message and change your password."
+    text = f"Your Colorways sign-in code is {code}. It expires in {CODE_MINUTES} minutes.\n{warning}"
+    html = (
+        "<p>Your Colorways sign-in code is</p>"
+        f"<p style='font-size:28px;letter-spacing:4px'><b>{code}</b></p>"
+        f"<p>It expires in {CODE_MINUTES} minutes. {warning}</p>"
+    )
+    try:
+        send_mail(user["email"], "Your Colorways sign-in code", text, html, allow_console=False)
+    except MailError:
+        db.run("UPDATE profile_codes SET used = 1 WHERE user_id = %s AND purpose = %s", (user["id"], "login"))
+        _release_code_send(cooldown_key)
+        current_app.logger.error("Could not e-mail a sign-in verification code.")
+        fail("Could not send the sign-in code. Please try again later.", 502)
+    return jsonify(codeRequired=True, sentTo=_mask_email(user["email"]), expiresIn=CODE_MINUTES * 60,
+                   resendAfter=CODE_RESEND_SECONDS)
+
+
+@bp.post("/auth/login/verify")
+def verify_login():
+    data = body()
+    account, code = s(data, "account", 190, True, "an account"), s(data, "code")
+    user = _find_user(account)
+    if not user:
+        fail("That code is wrong or has expired. Sign in again to request a new one.", 400)
+    if user["role"] != "admin" and not any(access_of(user).values()):
+        fail(RESTRICTED_MESSAGE, 403, restricted=True)
+    db = get_db()
+    _check_profile_code(db, user["id"], code, "login")
+    user = db.one("SELECT * FROM users WHERE id = %s", (user["id"],))
+    trusted_device_token = None
+    if data.get("rememberDevice") is True and email_login_otp_enabled():
+        trusted_device_token = secrets.token_urlsafe(32)
+        expires = (datetime.now(timezone.utc) + timedelta(days=7)).strftime("%Y-%m-%d %H:%M:%S")
+        db.run(
+            "INSERT INTO trusted_devices (user_id, token_hash, expires_at, created_at, last_used_at) "
+            "VALUES (%s, %s, %s, %s, %s)",
+            (user["id"], hashlib.sha256(trusted_device_token.encode()).hexdigest(), expires, now_str(), now_str()),
+        )
+    throttle_clear(("login-code", user["id"]))
+    return _complete_login(user, trusted_device_token)
 
 
 def _settings():
-    return {"sessionTimeout": session_timeout_minutes()}
+    return {"sessionTimeout": session_timeout_minutes(), "emailLoginOtp": email_login_otp_enabled()}
 
 
 @bp.get("/auth/me")
@@ -166,6 +255,7 @@ def reset_password():
     db.run("UPDATE users SET password_hash = %s, must_change = 0, updated_at = %s WHERE id = %s",
            (hash_password(password), now_str(), user["id"]))
     db.run("UPDATE password_resets SET used = 1 WHERE user_id = %s", (user["id"],))
+    db.run("DELETE FROM trusted_devices WHERE user_id = %s", (user["id"],))
     log("Reset Password", "Administration", "Reset the password with an e-mailed code.", user=user)
     throttle_clear(("forgot", request.remote_addr))
     return jsonify(ok=True)
@@ -237,7 +327,7 @@ def _check_profile_code(db, user_id, code, purpose):
 @require()
 def update_profile():
     data, me_row = body(), current_user()
-    name, email = s(data, "name", 120, True, "your name"), s(data, "email", 190, True, "an email address")
+    name, email = person_name(data, "name", 120, "your name"), s(data, "email", 190, True, "an email address")
     if not EMAIL_RE.match(email):
         fail("Enter a valid email address.")
     db = get_db()
@@ -288,6 +378,7 @@ def change_password():
     new_hash = hash_password(new)
     db.run("UPDATE users SET password_hash = %s, must_change = 0, updated_at = %s WHERE id = %s",
            (new_hash, now_str(), me_row["id"]))
+    db.run("DELETE FROM trusted_devices WHERE user_id = %s", (me_row["id"],))
     log("Changed Password", "Administration", "Changed password.")
     row = db.one("SELECT * FROM users WHERE id = %s", (me_row["id"],))
     return jsonify(ok=True, token=make_token(row))   # the old token stops working, so hand back a fresh one

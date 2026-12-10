@@ -5,7 +5,7 @@
   const app = window.Colorways;
   if (!app) return;
 
-  const { $, escapeHtml, toast, api, reportError, confirm: askConfirm } = app;
+  const { $, icon, escapeHtml, toast, api, reportError, isPersonName, PERSON_NAME_ERROR, confirm: askConfirm } = app;
   const text = (value) => String(value ?? "").trim();
   const esc = (value) => escapeHtml(text(value));
   const money = (value) => `₱${Number(value || 0).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -34,6 +34,13 @@
   let initialClientValues = {};
   const CLIENT_FIELDS = ["company", "tinNumber", "industry", "address", "mobile", "landline", "name", "designation", "paymentTerms"];
   let saving = false;
+  let saveKey = "";
+  let promotions = [];
+  let selectedPromotionIds = new Set();
+  let promotionDiscount = 0;
+  let promotionApplications = [];
+  let editingPromotionId = null;
+  const isAdmin = window.ColorwaysAuth.session()?.role === "admin";
 
   const productGrid = $("#product-grid");
   const quoteItems = $("#quote-items");
@@ -47,6 +54,9 @@
   const presetDialog = $("#preset-dialog");
   const presetEditor = $("#preset-editor");
   const previewDialog = $("#preview-dialog");
+  const salesDialog = $("#sales-dialog");
+  const salesForm = $("#sales-form");
+  const salesList = $("#sales-promotion-list");
 
   const findProduct = (id) => inventory.find((item) => String(item.id) === String(id));
   const productFor = (line) => findProduct(line.itemId) || line.snapshot || null;
@@ -55,6 +65,7 @@
     ? Number(line.unitPrice) || 0
     : Number(wholesaleToggle.checked ? item.wholesalePrice : item.retailPrice) || 0;
   const cartTotal = () => cart.reduce((sum, line) => sum + line.qty * currentUnitPrice(productFor(line), line), 0);
+  const quoteTotal = () => Math.max(0, cartTotal() - promotionDiscount);
   const canEditDraft = () => !savedQuotationId || Boolean(editingQuotation);
 
   function initFilters() {
@@ -120,6 +131,152 @@
     renderClientSummary();
   }
 
+  function renderSalesPromotions() {
+    const visible = promotions.filter((promotion) => isAdmin || promotion.active);
+    salesList.innerHTML = visible.length
+      ? visible.map((promotion) => {
+          const apply = promotion.active && !promotion.isTemplate;
+          return `<div class="sales-promotion">
+            <label class="sales-promotion__select">
+              <input type="checkbox" data-promotion-id="${esc(promotion.id)}"${selectedPromotionIds.has(String(promotion.id)) ? " checked" : ""}${apply ? "" : " disabled"}>
+              <span><strong>${esc(promotion.name)}</strong><small>${esc(promotion.kind)} · ${promotion.discountType === "percentage" ? `${promotion.discountValue}%` : money(promotion.discountValue)} · ${esc(promotion.triggerType)}${promotion.isTemplate ? " · template" : ""}</small></span>
+            </label>
+            ${isAdmin ? `<span class="sales-promotion__actions"><button class="icon-action" type="button" data-sales-action="edit" data-id="${esc(promotion.id)}" aria-label="Edit promotion ${esc(promotion.name)}">${icon("pencil", 16)}</button><button type="button" data-sales-action="duplicate" data-id="${esc(promotion.id)}">Duplicate</button><button class="icon-action icon-action--danger" type="button" data-sales-action="delete" data-id="${esc(promotion.id)}" aria-label="Delete promotion ${esc(promotion.name)}">${icon("trash", 16)}</button></span>` : ""}
+          </div>`;
+        }).join("")
+      : `<div class="catalog-empty"><strong>No promotions yet</strong><span>${isAdmin ? "Create one with the form." : "The administrator has not added one."}</span></div>`;
+    $("#sales-create").hidden = !isAdmin;
+  }
+
+  async function loadPromotions() {
+    try {
+      promotions = (await api.get("/promotions")).promotions;
+      renderSalesPromotions();
+    } catch (error) {
+      reportError(error, "Could not load promotions.");
+    }
+  }
+
+  async function previewPromotions() {
+    if (!selectedPromotionIds.size) {
+      promotionDiscount = 0;
+      promotionApplications = [];
+      $("#sales-preview").textContent = "";
+      render();
+      return;
+    }
+    const items = cart.map((line) => {
+      const item = productFor(line);
+      const unitPrice = currentUnitPrice(item, line);
+      return {
+        itemId: line.itemId,
+        name: item.name,
+        brand: item.brand || "",
+        uom: item.uom || "",
+        description: item.description || item.category || "",
+        qty: line.qty,
+        unitPrice,
+      };
+    });
+    try {
+      const result = await api.post("/promotions/preview", {
+        wholesale: wholesaleToggle.checked,
+        promotionIds: [...selectedPromotionIds],
+        items: items.map(({ itemId, name, brand, uom, description, qty, unitPrice }) => ({
+          itemId, name, brand, uom, description, qty, unitPrice,
+        })),
+      });
+      promotionDiscount = Number(result.discount) || 0;
+      promotionApplications = Array.isArray(result.applications) ? result.applications : [];
+      $("#sales-preview").textContent =
+        `${promotionApplications.length} offer${promotionApplications.length === 1 ? "" : "s"} applied · ${money(promotionDiscount)} discount`;
+      render();
+    } catch (error) {
+      selectedPromotionIds.clear();
+      promotionDiscount = 0;
+      promotionApplications = [];
+      renderSalesPromotions();
+      render();
+      reportError(error);
+    }
+  }
+
+  function showSalesForm(promotion = null) {
+    if (!isAdmin) return;
+    editingPromotionId = promotion?.id || null;
+    salesForm.hidden = false;
+    $("#sales-form-title").textContent = promotion ? "Edit promotion" : "Create promotion";
+    $("#sales-name").value = promotion?.name || "";
+    $("#sales-kind").value = promotion?.kind || "discount";
+    $("#sales-discount-type").value = promotion?.discountType || "percentage";
+    $("#sales-discount-value").value = String(promotion?.discountValue ?? 10);
+    $("#sales-trigger").value = promotion?.triggerType || "manual";
+    $("#sales-trigger-value").value = Array.isArray(promotion?.triggerValue)
+      ? promotion.triggerValue.join(", ")
+      : String(promotion?.triggerValue || "");
+    $("#sales-start").value = promotion?.startDate || "";
+    $("#sales-end").value = promotion?.endDate || "";
+    $("#sales-stackable").checked = Boolean(promotion?.stackable);
+    $("#sales-template").checked = Boolean(promotion?.isTemplate);
+    $("#sales-active").checked = promotion ? Boolean(promotion.active) : true;
+    $("#sales-bundle-items").value = promotion?.items
+      ? promotion.items.map((item) => `${item.itemId}:${item.quantity}`).join("\n")
+      : "";
+    updateSalesFormVisibility();
+  }
+
+  function updateSalesFormVisibility() {
+    const kind = $("#sales-kind").value;
+    const trigger = $("#sales-trigger").value;
+    const discountType = $("#sales-discount-type").value;
+    $("#sales-discount-value").max = discountType === "percentage" ? "80" : "";
+    $("#sales-bundle-field").hidden = kind !== "bundle";
+    $("#sales-trigger-value-field").hidden = !["item", "category", "minimum"].includes(trigger);
+    $("#sales-trigger-value").placeholder = trigger === "minimum"
+      ? "Minimum total"
+      : trigger === "category" ? "Category names, comma separated" : "Item IDs, comma separated";
+  }
+
+  async function savePromotion(event) {
+    event.preventDefault();
+    const kind = $("#sales-kind").value;
+    const trigger = $("#sales-trigger").value;
+    const triggerValue = $("#sales-trigger-value").value.trim();
+    const items = kind === "bundle"
+      ? $("#sales-bundle-items").value.split(/\n|,/).map((entry) => {
+          const [itemId, quantity] = entry.trim().split(":");
+          return itemId ? { itemId, quantity: Number(quantity || 1) } : null;
+        }).filter(Boolean)
+      : [];
+    const payload = {
+      name: $("#sales-name").value,
+      kind,
+      discountType: $("#sales-discount-type").value,
+      discountValue: Number($("#sales-discount-value").value),
+      triggerType: trigger,
+      triggerValue: ["item", "category"].includes(trigger)
+        ? triggerValue.split(",").map((value) => value.trim()).filter(Boolean)
+        : triggerValue,
+      startDate: $("#sales-start").value,
+      endDate: $("#sales-end").value,
+      stackable: $("#sales-stackable").checked,
+      isTemplate: $("#sales-template").checked,
+      active: $("#sales-active").checked,
+      items,
+    };
+    try {
+      if (editingPromotionId) await api.put(`/promotions/${editingPromotionId}`, payload);
+      else await api.post("/promotions", payload);
+      editingPromotionId = null;
+      salesForm.reset();
+      salesForm.hidden = true;
+      await loadPromotions();
+      toast("Promotion saved.");
+    } catch (error) {
+      reportError(error);
+    }
+  }
+
   function renderClientSummary() {
     const client = selectedClient();
     $("#client-summary").innerHTML = client
@@ -177,7 +334,7 @@
         const price = currentUnitPrice(item, line);
         return `<tr data-cart-id="${esc(line.itemId)}">
           <td class="quote-check"><input type="checkbox" data-cart-select="${esc(line.itemId)}" aria-label="Select ${esc(item.name)} for removal"${selectedCartIds.has(String(line.itemId)) ? " checked" : ""}${!canEditDraft() ? " disabled" : ""}></td>
-            <td><span class="cart-item-name" title="${esc(item.name)}">${esc(item.name)}</span><span class="cart-item-sub">${esc(item.brand || "No brand")} · ${esc(item.uom || "unit")}</span>${Number(item.stock) <= 0 ? `<span class="cart-item-warning">Out of stock — unavailable for new quotations.</span>` : ""}</td>
+            <td><span class="cart-item-name" title="${esc(item.name)}">${esc(item.name)}</span><span class="cart-item-sub">${esc(item.brand || "No brand")} · ${esc(item.uom || "unit")}${item.sku ? ` · ${esc(item.sku)}` : ""}</span>${Number(item.stock) <= 0 ? `<span class="cart-item-warning">Out of stock — unavailable for new quotations.</span>` : ""}</td>
           <td><input class="cart-qty" type="number" min="1" step="1" value="${line.qty}" data-qty="${esc(line.itemId)}" aria-label="Quantity of ${esc(item.name)}"${!canEditDraft() ? " disabled" : ""}></td>
           <td>${money(price)}</td><td>${money(price * line.qty)}</td>
         </tr>`;
@@ -186,7 +343,7 @@
     const quantity = cart.reduce((sum, line) => sum + line.qty, 0);
     $("#cart-count").textContent = `${quantity} item${quantity === 1 ? "" : "s"}`;
     $("#quote-subtotal").textContent = money(cartTotal());
-    $("#quote-total").textContent = money(cartTotal());
+    $("#quote-total").textContent = money(quoteTotal());
     $("#delete-selected-items").disabled = !selectedCartIds.size || !canEditDraft();
     app.hydrateIcons(quoteItems);
     updateQuoteActions();
@@ -237,6 +394,11 @@
     if (!clientForm.reportValidity()) return;
     const values = Object.fromEntries(CLIENT_FIELDS
       .map((key) => [key, text(clientForm.elements[key].value)]));
+    if (!isPersonName(values.name)) {
+      toast(PERSON_NAME_ERROR);
+      clientForm.elements.name.focus();
+      return;
+    }
     const submit = $("#client-submit");
     submit.disabled = true;
     try {
@@ -297,7 +459,7 @@
     const item = productFor(line);
     input.closest("tr").cells[4].textContent = money(currentUnitPrice(item, line) * line.qty);
     $("#quote-subtotal").textContent = money(cartTotal());
-    $("#quote-total").textContent = money(cartTotal());
+    $("#quote-total").textContent = money(quoteTotal());
     updateQuoteActions();
     saveDraft();
   }
@@ -319,6 +481,10 @@
     savedQuotationId = null;
     savedQuotation = null;
     editingQuotation = null;
+    selectedPromotionIds.clear();
+    promotionDiscount = 0;
+    promotionApplications = [];
+    saveKey = "";
     selectedClientId = clients[0]?.id || "";
     wholesaleToggle.checked = false;
     clearDraft();
@@ -354,13 +520,17 @@
       createdBy: editingQuotation?.createdBy || window.ColorwaysAuth.session()?.name || window.ColorwaysAuth.session()?.email || "Workspace user",
       status: editingQuotation?.status || "Pending",
       wholesale: wholesaleToggle.checked,
-      total: cartTotal(),
+      subtotal: cartTotal(),
+      discountTotal: promotionDiscount,
+      promotions: promotionApplications,
+      total: quoteTotal(),
       items: cart.map((line) => {
         const item = productFor(line);
         const unitPrice = currentUnitPrice(item, line);
         return {
           itemId: line.itemId,
           name: item.name,
+          sku: item.sku || "",
           brand: item.brand || "",
           uom: item.uom || "",
           description: item.description || item.category || "",
@@ -386,19 +556,23 @@
     updateQuoteActions();
     try {
       const draft = makeQuotation();
+      const wasEditing = Boolean(editingQuotation);
       const payload = {
         clientId: draft.clientId, wholesale: draft.wholesale,
+        promotionIds: [...selectedPromotionIds],
+        ...(wasEditing ? { version: editingQuotation.version } : {}),
         items: draft.items.map(({ itemId, name, brand, uom, description, qty, unitPrice }) => ({ itemId, name, brand, uom, description, qty, unitPrice })),
       };
-      const wasEditing = Boolean(editingQuotation);
+      if (!wasEditing && !saveKey) saveKey = api.idempotencyKey();
       const quotation = (wasEditing
         ? await api.put(`/quotations/${editingQuotation.id}`, payload)
-        : await api.post("/quotations", payload)).quotation;
+        : await api.post("/quotations", payload, { idempotencyKey: saveKey })).quotation;
       savedQuotation = quotation;
       savedQuotationId = quotation.id;
       clearDraft();
       // Stay in edit mode on the saved record so items, presets and pricing remain usable after saving.
       editingQuotation = quotation;
+      saveKey = "";
       $("#save-note").textContent = `QT-${quotation.quotationNo} ${wasEditing ? "updated" : "saved"}. Open Saved Quotations to view it.`;
       $("#save-quote").innerHTML = `<i data-icon="check" data-size="15"></i> Save changes`;
       selectedProductIds.clear();
@@ -425,7 +599,7 @@
   function documentMarkup(quotation) {
     const client = selectedClient();
     const rows = quotation.items.map((item) => `<tr>
-      <td>${Number(item.qty)}</td><td>${esc(item.uom || "—")}</td><td>${esc(item.name)}</td>
+      <td>${Number(item.qty)}</td><td>${esc(item.uom || "—")}</td><td>${esc(item.name)}${item.sku ? ` <small>${esc(item.sku)}</small>` : ""}</td>
       <td>${esc(item.description || item.brand || "—")}</td><td>${docMoney(item.unitPrice)}</td><td>${docMoney(item.amount)}</td>
     </tr>`).join("");
     const recipientName = quotation.client || "Client";
@@ -444,6 +618,7 @@
     <hr class="quotation-document__rule">
     <table class="quotation-document__table"><thead><tr><th>QTY</th><th>UOM</th><th>ITEM</th><th>DESCRIPTION</th><th>UNIT PRICE</th><th>TOTAL PRICE</th></tr></thead><tbody>${rows || `<tr><td colspan="6" class="quotation-document__nothing">No items in this quotation.</td></tr>`}</tbody></table>
     <p class="quotation-document__nothing">**** NOTHING FOLLOWS ****</p>
+    ${quotation.discountTotal > 0 ? `<div class="quotation-document__discount">SUBTOTAL: &nbsp; ${docMoney(quotation.subtotal)}<br>DISCOUNT: &nbsp; ${docMoney(quotation.discountTotal)}${Array.isArray(quotation.promotions) && quotation.promotions.length ? `<br>${quotation.promotions.map((promotion) => esc(promotion.name)).join(", ")}` : ""}</div>` : ""}
     <div class="quotation-document__total">TOTAL QUOTED PRICE: &nbsp; ${docMoney(quotation.total)}</div>
     <section class="quotation-document__terms"><strong>TERMS AND CONDITIONS:</strong>${termsMarkup()}</section>
     <section class="quotation-document__signature"><strong>RYUJI S. FLORENDO</strong><span>COLORWAYS OFFICE AND SCHOOL SUPPLIES</span></section>
@@ -466,7 +641,7 @@
     host.innerHTML = presets.length ? presets.map((preset) => {
       const count = Array.isArray(preset.items) ? preset.items.length : 0;
       const itemCount = (preset.items || []).reduce((sum, item) => sum + (Number(item.qty) || 0), 0);
-      return `<article class="preset-row" data-preset-id="${esc(preset.id)}"><div><strong>${esc(preset.name)}</strong><small>${count} product${count === 1 ? "" : "s"} · ${itemCount} total units</small></div><div class="preset-row__actions"><button class="text-action" type="button" data-preset-action="apply" data-id="${esc(preset.id)}">Apply</button><button class="text-action" type="button" data-preset-action="edit" data-id="${esc(preset.id)}">Edit</button><button class="text-action text-action--danger" type="button" data-preset-action="delete" data-id="${esc(preset.id)}">Delete</button></div></article>`;
+      return `<article class="preset-row" data-preset-id="${esc(preset.id)}"><div><strong>${esc(preset.name)}</strong><small>${count} product${count === 1 ? "" : "s"} · ${itemCount} total units</small></div><div class="preset-row__actions"><button class="text-action" type="button" data-preset-action="apply" data-id="${esc(preset.id)}">Apply</button><button class="icon-action" type="button" data-preset-action="edit" data-id="${esc(preset.id)}" aria-label="Edit preset ${esc(preset.name)}">${icon("pencil", 16)}</button><button class="icon-action icon-action--danger" type="button" data-preset-action="delete" data-id="${esc(preset.id)}" aria-label="Delete preset ${esc(preset.name)}">${icon("trash", 16)}</button></div></article>`;
     }).join("") : `<div class="preset-empty">No presets saved yet. Save the current quotation items to create your first preset.</div>`;
   }
 
@@ -477,7 +652,7 @@
       <label class="quote-field"><span>Preset name</span><input id="preset-edit-name" maxlength="80" value="${esc(preset.name)}"></label>
       <div class="preset-editor-rows">${(preset.items || []).map((line) => {
         const product = findProduct(line.itemId);
-        return `<div class="preset-editor-row" data-preset-item="${esc(line.itemId)}"><span>${esc(product?.name || line.name || "Unavailable item")}</span><input type="number" min="1" step="1" value="${Math.max(1, Number(line.qty) || 1)}" aria-label="Quantity for ${esc(product?.name || line.name || "item")}"><button type="button" data-preset-remove="${esc(line.itemId)}" aria-label="Remove ${esc(product?.name || "item")}">×</button></div>`;
+        return `<div class="preset-editor-row" data-preset-item="${esc(line.itemId)}"><span>${esc(product?.name || line.name || "Unavailable item")}</span><input type="number" min="1" step="1" value="${Math.max(1, Number(line.qty) || 1)}" aria-label="Quantity for ${esc(product?.name || line.name || "item")}"><button class="icon-button" type="button" data-preset-remove="${esc(line.itemId)}" aria-label="Remove ${esc(product?.name || "item")}">${icon("x", 14)}</button></div>`;
       }).join("")}</div>
       <div class="preset-editor__actions"><button class="button button--ghost" type="button" data-preset-cancel>Cancel</button><button class="button" type="button" data-preset-save>Save changes</button></div>`;
     presetEditor.scrollIntoView({ block: "nearest" });
@@ -609,6 +784,13 @@
       }
       editingQuotation = quotation;
       savedQuotationId = String(quotation.id);
+      selectedPromotionIds = new Set(
+        Array.isArray(quotation.promotions)
+          ? quotation.promotions.map((promotion) => String(promotion.promotionId))
+          : [],
+      );
+      promotionDiscount = Number(quotation.discountTotal) || 0;
+      promotionApplications = Array.isArray(quotation.promotions) ? quotation.promotions : [];
       wholesaleToggle.checked = Boolean(quotation.wholesale);
 
       let client = clients.find((record) => String(record.id) === String(quotation.clientId));
@@ -632,6 +814,7 @@
             snapshot: {
               id: itemId,
               name: item.name || item.description || "Saved quotation item",
+              sku: item.sku || "",
               brand: item.brand || "",
               uom: item.uom || "",
               category: item.description || "",
@@ -688,7 +871,7 @@
       input.closest("tr").cells[4].textContent = money(currentUnitPrice(productFor(line), line));
     }
     $("#quote-subtotal").textContent = money(cartTotal());
-    $("#quote-total").textContent = money(cartTotal());
+    $("#quote-total").textContent = money(quoteTotal());
     toast("Quantity must be a whole number greater than zero.");
   }, true);
   $("#delete-selected-items").addEventListener("click", removeSelectedItems);
@@ -748,6 +931,7 @@
         await api.download("POST", "/quotations/pdf", {
           quotationId: editingQuotation?.id || "",
           clientId: draft.clientId, wholesale: draft.wholesale, quotationNo: editingQuotation?.quotationNo || "",
+          promotionIds: [...selectedPromotionIds],
           items: draft.items.map(({ itemId, name, brand, uom, description, qty, unitPrice }) => ({ itemId, name, brand, uom, description, qty, unitPrice })),
         }, "quotation.pdf");
       }
@@ -765,6 +949,72 @@
     presetEditor.hidden = true;
     presetDialog.showModal();
   });
+  $("#sales-button").addEventListener("click", () => {
+    salesForm.hidden = true;
+    loadPromotions();
+    salesDialog.showModal();
+  });
+  $("#sales-create").addEventListener("click", () => showSalesForm());
+  $("#sales-apply").addEventListener("click", async () => {
+    const ids = [...salesList.querySelectorAll("[data-promotion-id]:checked")].map((input) => input.dataset.promotionId);
+    if (!isAdmin && ids.length > 1) {
+      toast("Only one promotion can be applied by an employee.");
+      return;
+    }
+    selectedPromotionIds = new Set(ids);
+    await previewPromotions();
+  });
+  salesList.addEventListener("change", (event) => {
+    const input = event.target.closest("[data-promotion-id]");
+    if (!input) return;
+    if (!isAdmin && input.checked) {
+      salesList.querySelectorAll("[data-promotion-id]:checked").forEach((box) => {
+        if (box !== input) box.checked = false;
+      });
+    }
+  });
+  salesList.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-sales-action]");
+    if (!button) return;
+    const id = button.dataset.id;
+    const promotion = promotions.find((entry) => entry.id === id);
+    if (!promotion) return;
+    if (button.dataset.salesAction === "edit") showSalesForm(promotion);
+    if (button.dataset.salesAction === "duplicate") {
+      try {
+        await api.post(`/promotions/${id}/duplicate`, {});
+        await loadPromotions();
+        toast("Promotion duplicated.");
+      } catch (error) {
+        reportError(error);
+      }
+    }
+    if (button.dataset.salesAction === "delete") {
+      const confirmed = await askConfirm({
+        title: "Delete promotion?",
+        message: `Delete "${promotion.name}"? Saved quotations keep their applied promotion snapshots.`,
+        confirmText: "Delete",
+        danger: true,
+      });
+      if (!confirmed) return;
+      try {
+        await api.del(`/promotions/${id}`);
+        await loadPromotions();
+        toast("Promotion deleted.");
+      } catch (error) {
+        reportError(error);
+      }
+    }
+  });
+  salesForm.addEventListener("submit", savePromotion);
+  $("#sales-cancel").addEventListener("click", () => {
+    editingPromotionId = null;
+    salesForm.reset();
+    salesForm.hidden = true;
+  });
+  ["sales-kind", "sales-trigger", "sales-discount-type"].forEach((id) => {
+    $(`#${id}`).addEventListener("change", updateSalesFormVisibility);
+  });
   $("#preset-form").addEventListener("submit", savePresetFromDraft);
   $("#preset-list").addEventListener("click", onPresetClick);
   presetEditor.addEventListener("click", onPresetClick);
@@ -773,7 +1023,7 @@
     window.print();
   });
   window.addEventListener("afterprint", () => document.body.classList.remove("print-quotation"));
-  [clientDialog, presetDialog, previewDialog].forEach((dialog) => {
+  [clientDialog, presetDialog, previewDialog, salesDialog].forEach((dialog) => {
     dialog.addEventListener("click", (event) => {
       if (event.target === dialog) dialog.close();
       const closeButton = event.target.closest("[data-dialog-close]");
@@ -784,15 +1034,18 @@
   async function load() {
     productGrid.innerHTML = `<div class="catalog-empty"><strong>Loading products…</strong></div>`;
     try {
-      const [inv, cl, pr, ft, tm] = await Promise.all([
-        api.get("/inventory"), api.get("/clients"), api.get("/presets"), api.get("/settings/footer"), api.get("/settings/terms"),
+      const [inv, cl, pr, ft, tm, pm] = await Promise.all([
+        api.get("/inventory"), api.get("/clients"), api.get("/presets"), api.get("/settings/footer"),
+        api.get("/settings/terms"), api.get("/promotions"),
       ]);
       inventory = inv.items;
       clients = cl.clients;
       presets = pr.presets;
       footer = ft.footer;
       terms = Array.isArray(tm.terms) && tm.terms.length ? tm.terms : DEFAULT_TERMS;
+      promotions = pm.promotions;
       selectedClientId = clients[0]?.id || "";
+      renderSalesPromotions();
     } catch (error) {
       reportError(error);
     }

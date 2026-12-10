@@ -4,10 +4,17 @@ from flask import Blueprint, current_app, jsonify
 
 from db import IntegrityError, get_db, insert_row, iso, now_str
 from routes import archive
-from security import (ACCESS_KEYS, EMAIL_RE, MailError, access_of, actor_name, body, fail,
-                      hash_password, log, notify, require, s, send_mail, valid_id)
+from security import (ACCESS_KEYS, EMAIL_RE, MailError, access_of, actor_name, begin_idempotency, body, fail,
+                      hash_password, log, notify, person_name, require, s, send_mail, valid_id)
 
 bp = Blueprint("employees", __name__, url_prefix="/api")
+ACCESS_LINKS = {
+    "quotation": "quotation.php",
+    "inventory": "inventory.php",
+    "saved": "savedquotations.php",
+    "clients": "clients.php",
+    "settings": "settings.php",
+}
 
 
 def _row(r):
@@ -60,7 +67,10 @@ def credentials_email(name, email, password):
 @require(admin=True)
 def create():
     data, db = body(), get_db()
-    email, name = s(data, "email", 190, True, "an email address"), s(data, "name", 120, True, "the employee's name")
+    replay = begin_idempotency(db, data)
+    if replay:
+        return jsonify(replay["body"]), replay["status"]
+    email, name = s(data, "email", 190, True, "an email address"), person_name(data, "name", 120, "the employee's name")
     if not EMAIL_RE.match(email):
         fail("Enter a valid email address.")
     if _email_taken(db, email):
@@ -90,7 +100,8 @@ def create():
         f"Registered {name} ({email}).\nWorkspace access: {granted}.\n"
         + {"sent": "Account details and a temporary password were e-mailed.",
            "console": "E-mail sending is switched off; the temporary password was provided to the administrator.",
-           "failed": f"The e-mail could not be sent ({error})."}[status])
+           "failed": f"The e-mail could not be sent ({error})."}[status],
+        affected_type="employee", affected_id=new_id, updated={"name": name, "email": email, "access": access})
     notify("employee", "New employee registered", f"{name} ({email}) was registered.", "employees.php")
     out = {"employee": _row(db.one("SELECT * FROM users WHERE id = %s", (new_id,))), "emailStatus": status, "emailError": error}
     if status != "sent":
@@ -115,10 +126,17 @@ def set_access(emp_id):
     db.run("UPDATE users SET access_quotation=%s, access_inventory=%s, access_saved=%s, access_clients=%s, "
            "access_settings=%s, session_version=session_version + %s, updated_at=%s WHERE id=%s",
            (*[int(access[k]) for k in ACCESS_KEYS], int(invalidating), now_str(), row["id"]))
-    log("Updated Access", "Administration", f"Updated workspace edit access for {row['name']}.")
+    db.run("DELETE FROM trusted_devices WHERE user_id = %s", (row["id"],))
+    log("Updated Access", "Administration", f"Updated workspace edit access for {row['name']}.",
+        affected_type="employee", affected_id=row["id"],
+        previous=access_of(row), updated=access)
     granted = ", ".join(key for key in ACCESS_KEYS if access[key]) or "none (restricted)"
     notify("employee", f"Workspace access updated: {row['name']}",
            f"{actor_name()} changed access to {granted}.", "employees.php")
+    if any(access.values()):
+        link = next(ACCESS_LINKS[key] for key in ACCESS_KEYS if access[key])
+        notify("employee", "Your workspace access was updated",
+               f"{actor_name()} changed your access to {granted}.", link, user_id=row["id"])
     return jsonify(employee=_row(db.one("SELECT * FROM users WHERE id = %s", (row["id"],))))
 
 
@@ -131,6 +149,7 @@ def reset_employee_password(emp_id):
     db.run("UPDATE users SET password_hash = %s, must_change = 1, updated_at = %s WHERE id = %s",
            (hash_password(password), stamp, row["id"]))
     db.run("UPDATE password_resets SET used = 1 WHERE user_id = %s", (row["id"],))
+    db.run("DELETE FROM trusted_devices WHERE user_id = %s", (row["id"],))
     status, error = "failed", ""
     try:
         text, html = credentials_email(row["name"], row["email"], password)
@@ -165,6 +184,8 @@ def delete(emp_id):
     archive.add("employee", row["id"], row["name"] or row["email"], row["email"], row)
     db.run("DELETE FROM users WHERE id = %s", (row["id"],))
     db.run("DELETE FROM password_resets WHERE user_id = %s", (row["id"],))
+    db.run("DELETE FROM profile_codes WHERE user_id = %s", (row["id"],))
+    db.run("DELETE FROM trusted_devices WHERE user_id = %s", (row["id"],))
     log("Deleted Employee", "Administration", f"Moved the account for {row['name']} ({row['email']}) to the Archive.")
     notify("employee", f"Employee archived: {row['name']}", f"{actor_name()} moved the account to the Archive.", "archive.php")
     return jsonify(ok=True)

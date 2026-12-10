@@ -114,6 +114,12 @@
 
 .inv-toolbar .select:first-of-type { margin-left: auto; }
 
+.inv-selection-bar {
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 0 12px;
+}
+
 .select { position: relative; display: inline-block; flex: none; }
 .select select {
   appearance: none;

@@ -6,8 +6,10 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.dirname(__file__))
 
 from app import create_app
+from auth_flow import call_with_login
 from config import (
     DEVELOPMENT_MAIL_SECRET,
     DEVELOPMENT_SECRET_KEY,
@@ -183,10 +185,10 @@ with tempfile.TemporaryDirectory() as folder:
     create_app({**first, "ADMIN_PASSWORD": ""})
     create_app({**first, "ADMIN_PASSWORD": "different-admin-password"})
     client = create_app({**first, "ADMIN_PASSWORD": ""}).test_client()
-    old_login = client.post("/api/auth/login", json={"account": "Admin", "password": "initial-admin-password"})
-    new_login = client.post("/api/auth/login", json={"account": "Admin", "password": "different-admin-password"})
+    old_login = call_with_login(client, "post", "/auth/login", json={"account": "Admin", "password": "initial-admin-password"})
+    new_login = call_with_login(client, "post", "/auth/login", json={"account": "Admin", "password": "different-admin-password"})
     check("existing administrator works without bootstrap password and credentials are not overwritten",
-          old_login.status_code == 200 and new_login.status_code == 401)
+          old_login[0] == 200 and new_login[0] == 401)
 
 print(f"\n{len(fails)} failure(s)")
 sys.exit(1 if fails else 0)

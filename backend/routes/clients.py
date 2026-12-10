@@ -5,7 +5,7 @@ from flask import Blueprint, jsonify
 
 from db import get_db, insert_row, iso, now_str, num
 from routes import archive
-from security import actor_name, body, fail, log, notify, require, s, valid_id
+from security import actor_name, begin_idempotency, body, fail, log, notify, person_name, require, s, valid_id
 
 bp = Blueprint("clients", __name__, url_prefix="/api")
 PHONE_RE = re.compile(r"^[+(\d][\d\s\-()]*$")
@@ -70,7 +70,7 @@ def _phone(value, label):
 
 
 def _clean(data):
-    v = {"name": s(data, "name", 120, True, "the contact person"), "company": s(data, "company", 160, True, "the company name"),
+    v = {"name": person_name(data, "name", 120, "the contact person's name"), "company": s(data, "company", 160, True, "the company name"),
          "tin_number": s(data, "tinNumber", 40), "address": s(data, "address", 500, True, "an address"),
          "mobile": s(data, "mobile", 40), "landline": s(data, "landline", 40), "designation": s(data, "designation", 100),
          "industry": s(data, "industry", 100), "payment_terms": s(data, "paymentTerms", 100)}
@@ -93,7 +93,11 @@ def list_clients():
 @bp.post("/clients")
 @require("clients", "quotation")
 def create():
-    db, v = get_db(), _clean(body())
+    db, data = get_db(), body()
+    replay = begin_idempotency(db, data)
+    if replay:
+        return jsonify(replay["body"]), replay["status"]
+    v = _clean(data)
     if db.one("SELECT id FROM clients WHERE LOWER(name) = %s AND LOWER(company) = %s", (v["name"].lower(), v["company"].lower())):
         fail("A client with this contact person and company already exists.", 409)
     stamp = now_str()
@@ -101,7 +105,8 @@ def create():
                     f"VALUES ({', '.join(['%s'] * len(COLS))}, %s, %s, %s)",
                     [v[c] for c in COLS] + [company_code(db, v["company"]), stamp, stamp])
     log("Added Client", "Clients", f"Added {v['name']} ({v['company']}).\nCompany ID: {_one(db, new_id)['companyCode']}\n"
-        f"TIN: {v['tin_number'] or '—'}\nIndustry: {v['industry'] or '—'}\nPayment terms: {v['payment_terms'] or '—'}")
+        f"TIN: {v['tin_number'] or '—'}\nIndustry: {v['industry'] or '—'}\nPayment terms: {v['payment_terms'] or '—'}",
+        affected_type="client", affected_id=new_id, updated=v)
     notify("client", f"Client added: {v['company']}", f"{actor_name()} added {v['name']} as a client.", "clients.php")
     return jsonify(client=_one(db, new_id)), 201
 
@@ -121,7 +126,9 @@ def update(client_id):
     db.run(f"UPDATE clients SET {', '.join(c + ' = %s' for c in COLS)}, company_code = %s, updated_at = %s WHERE id = %s",
            [v[c] for c in COLS] + [code, now_str(), cid])
     changed = [f"{c}: “{old[c]}” → “{v[c]}”" for c in COLS if (old[c] or "") != v[c]]
-    log("Edited Client", "Clients", f"Updated {v['name']} ({v['company']}).\n" + ("\n".join(changed) or "No field changed."))
+    log("Edited Client", "Clients", f"Updated {v['name']} ({v['company']}).\n" + ("\n".join(changed) or "No field changed."),
+        affected_type="client", affected_id=cid,
+        previous={key: old[key] for key in COLS}, updated=v)
     if changed:
         notify("client", f"Client updated: {v['company']}", f"{actor_name()} updated {v['name']}'s details.", "clients.php")
     return jsonify(client=_one(db, cid))

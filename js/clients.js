@@ -4,7 +4,7 @@
 
   const app = window.Colorways;
   if (!app) return; // app.js bailed out because nobody is signed in
-  const { $, $$, icon, escapeHtml, toast, api, reportError, fieldError } = app;
+  const { $, $$, icon, escapeHtml, toast, api, reportError, fieldError, isPersonName, PERSON_NAME_ERROR, confirm: askConfirm } = app;
   const auth = window.ColorwaysAuth;
 
   const tbody = $("#client-rows");
@@ -29,6 +29,8 @@
   let query = "";
   let editing = null;        // id of the client being edited (null = adding a new one)
   let pendingDelete = null;  // id of the client waiting for delete confirmation
+  const selectedIds = new Set();
+  let clientSubmitKey = "";
 
   const text = (value) => String(value ?? "").trim();
   let clients = [];
@@ -64,6 +66,7 @@
 
     return `
       <tr data-id="${escapeHtml(client.id)}">
+        <td class="col-center select-col"><input type="checkbox" data-select-id="${escapeHtml(client.id)}" aria-label="Select ${name}"${selectedIds.has(String(client.id)) ? " checked" : ""}></td>
         <td class="cell-nowrap"><strong>${orDash(client.companyCode)}</strong></td>
         <td class="cell-name">${orDash(client.company)}</td>
         <td class="cell-nowrap">${orDash(client.tinNumber)}</td>
@@ -78,8 +81,8 @@
         <td>${escapeHtml(String(Number(client.quotations) || 0))}</td>
         <td>
           <div class="row-actions">
-            <button class="text-btn text-btn--edit" type="button" data-action="edit" aria-label="Edit ${name}">${icon("pencil", 12)} Edit</button>
-            <button class="text-btn text-btn--delete" type="button" data-action="delete" aria-label="Delete ${name}">${icon("trash", 12)} Delete</button>
+            <button class="icon-action" type="button" data-action="edit" aria-label="Edit client ${name}">${icon("pencil", 16)}</button>
+            <button class="icon-action icon-action--danger" type="button" data-action="delete" aria-label="Delete client ${name}">${icon("trash", 16)}</button>
           </div>
         </td>
       </tr>`;
@@ -103,17 +106,36 @@
       const message = !loaded ? "Loading clients…" : clients.length
         ? `No clients match “${query.trim()}”.`
         : "No clients yet. Add one using the form.";
-      tbody.innerHTML = `<tr><td class="empty" colspan="13">${escapeHtml(message)}</td></tr>`;
+      tbody.innerHTML = `<tr><td class="empty" colspan="14">${escapeHtml(message)}</td></tr>`;
     }
 
     const total = clients.length;
     const noun = total === 1 ? "Client" : "Clients";
     count.textContent = query.trim() ? `${list.length} of ${total} • ${noun}` : `${total} • ${noun}`;
+    syncSelection();
+  }
+
+  function syncSelection() {
+    const filteredIds = clients.filter(matches).map((client) => String(client.id));
+    const selected = filteredIds.filter((id) => selectedIds.has(id)).length;
+    const selectAll = $("#client-select-all");
+    selectAll.checked = filteredIds.length > 0 && selected === filteredIds.length;
+    selectAll.indeterminate = selected > 0 && selected < filteredIds.length;
+    $("#client-selected-count").textContent = `${selectedIds.size} selected`;
+    $("#client-bulk-bar").hidden = selectedIds.size === 0;
   }
 
   /* ---------- Table actions ---------- */
 
   tbody.addEventListener("click", (event) => {
+    const checkbox = event.target.closest("[data-select-id]");
+    if (checkbox) {
+      event.stopPropagation();
+      if (checkbox.checked) selectedIds.add(String(checkbox.dataset.selectId));
+      else selectedIds.delete(String(checkbox.dataset.selectId));
+      syncSelection();
+      return;
+    }
     const button = event.target.closest("[data-action]");
     if (!button) return;
     const client = findClient(button.closest("tr").dataset.id);
@@ -124,10 +146,46 @@
     if (button.dataset.action === "delete") openDelete(client);
   });
 
+  $("#client-select-all").addEventListener("change", (event) => {
+    clients.filter(matches).forEach((client) => {
+      if (event.target.checked) selectedIds.add(String(client.id));
+      else selectedIds.delete(String(client.id));
+    });
+    render();
+  });
+
+  $("#client-deselect-all").addEventListener("click", () => {
+    selectedIds.clear();
+    render();
+  });
+
+  $("#client-bulk-delete").addEventListener("click", async () => {
+    const ids = [...selectedIds];
+    if (!ids.length || !canModify()) return refuse();
+    const confirmed = await askConfirm({
+      title: "Archive selected clients?",
+      message: `Archive ${ids.length} selected ${ids.length === 1 ? "client" : "clients"}?`,
+      confirmText: "Archive",
+      danger: true,
+    });
+    if (!confirmed) return;
+    try {
+      await api.post("/bulk", { operation: "client_delete", ids });
+    } catch (error) {
+      reportError(error);
+      return;
+    }
+    selectedIds.clear();
+    clients = clients.filter((client) => !ids.includes(String(client.id)));
+    render();
+    toast(`${ids.length} ${ids.length === 1 ? "client" : "clients"} moved to the Archive.`);
+  });
+
   /* ---------- Edit ---------- */
 
   function openEdit(client, focus = true) {
     editing = client ? client.id : null;
+    if (!client) clientSubmitKey = "";
     $("#edit-title").textContent = client ? "Edit client" : "Add client";
     $("#edit-lead").textContent = client
       ? "Items purchased and the quotation count update on their own."
@@ -164,6 +222,7 @@
 
     if (!next.company) fieldError(fields.company, "Enter the company name.");
     if (!next.name) fieldError(fields.name, "Enter the contact person.");
+    else if (!isPersonName(next.name)) fieldError(fields.name, PERSON_NAME_ERROR);
     if (!next.address) fieldError(fields.address, "Enter an address.");
     const phone = (input, label) => {
       const value = input.value.trim();
@@ -187,7 +246,8 @@
       if (client) {
         Object.assign(client, (await api.put(`/clients/${client.id}`, next)).client);
       } else {
-        clients.push((await api.post("/clients", next)).client);
+        if (!clientSubmitKey) clientSubmitKey = api.idempotencyKey();
+        clients.push((await api.post("/clients", next, { idempotencyKey: clientSubmitKey })).client);
       }
     } catch (error) {
       if (error.status === 409) fieldError(fields.company, error.message);
@@ -197,6 +257,7 @@
       save.disabled = false;
     }
     openEdit(null, false);
+    clientSubmitKey = "";
     render();
     toast(client ? `${next.name} was updated.` : `${next.name} was added.`);
   });

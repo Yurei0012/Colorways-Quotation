@@ -8,6 +8,7 @@ import math
 import time
 import urllib.error
 import urllib.request
+import unicodedata
 from datetime import datetime, timezone
 from functools import wraps
 
@@ -15,12 +16,13 @@ from flask import current_app, g, jsonify, request
 from itsdangerous import BadData, URLSafeTimedSerializer
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from db import get_db, iso, now_str
+from db import IntegrityError, get_db, iso, now_str
 
 ACCESS_KEYS = ["quotation", "inventory", "saved", "clients", "settings"]
 EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 TOKEN_JTI_RE = re.compile(r"^[A-Za-z0-9_-]{32}$")
 TOKEN_FINGERPRINT_RE = re.compile(r"^[a-f0-9]{10}$")
+IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9._:-]{8,128}$")
 RESTRICTED_MESSAGE = "Your account is restricted to all access. Please contact an administrator."
 STATUSES = ["Pending", "Ordered", "Sent", "Cancelled"]
 
@@ -213,13 +215,69 @@ def actor_name(user=None):
     return user["name"] or user["email"] or ("Admin" if user["role"] == "admin" else "Employee")
 
 
-def log(activity, module, detail="", user=None):
+def log(activity, module, detail="", user=None, affected_type="", affected_id="", previous=None,
+        updated=None, outcome="success", request_id=""):
     user = user or current_user()
+    request_id = request_id or (g.auth_token_data.get("jti", "") if g.get("auth_token_data") else "")
+    previous_values = json.dumps(previous, sort_keys=True, default=str) if previous is not None else None
+    updated_values = json.dumps(updated, sort_keys=True, default=str) if updated is not None else None
     get_db().run(
-        "INSERT INTO activity_logs (user_id, employee, logged_at, activity, module, category, detail) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        "INSERT INTO activity_logs (user_id, employee, logged_at, activity, module, category, detail, "
+        "affected_type, affected_id, previous_values, updated_values, outcome, request_id) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (user["id"] if user else None, actor_name(user), now_str(), activity, module,
-         CATEGORIES.get(activity, "Other"), detail))
+         CATEGORIES.get(activity, "Other"), detail, str(affected_type), str(affected_id),
+         previous_values, updated_values, str(outcome), str(request_id)))
+
+
+def begin_idempotency(db, payload):
+    """Reserve an idempotency key and replay an existing completed response."""
+    key = request.headers.get("X-Idempotency-Key", "").strip()
+    if not key:
+        return None
+    if not IDEMPOTENCY_KEY_RE.fullmatch(key):
+        fail("Use an idempotency key containing 8 to 128 letters, digits, dots, underscores, colons or hyphens.")
+    user = current_user()
+    request_hash = hashlib.sha256(json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str
+    ).encode("utf-8")).hexdigest()
+    row = db.one(
+        "SELECT * FROM idempotency_records WHERE user_id = %s AND idempotency_key = %s",
+        (user["id"], key),
+    )
+    if row:
+        same = (row["request_hash"] == request_hash and row["method"] == request.method
+                and row["path"] == request.path)
+        if not same:
+            fail("This idempotency key was already used for a different request.", 409)
+        if not row["response_status"]:
+            fail("This request is already being processed.", 409)
+        try:
+            body = json.loads(row["response_body"] or "null")
+        except (TypeError, ValueError):
+            fail("The stored idempotency response is invalid.", 500)
+        return {"status": int(row["response_status"]), "body": body}
+    try:
+        record_id = db.run(
+            "INSERT INTO idempotency_records (user_id, idempotency_key, method, path, request_hash, "
+            "response_status, response_body, created_at) VALUES (%s, %s, %s, %s, %s, 0, NULL, %s)",
+            (user["id"], key, request.method, request.path, request_hash, now_str()),
+        )
+    except IntegrityError:
+        fail("This idempotency key was already used for a different request.", 409)
+    g.idempotency_record_id = record_id
+    return None
+
+
+def complete_idempotency(db, status, body):
+    record_id = g.pop("idempotency_record_id", None)
+    if record_id is None or status >= 400:
+        return
+    db.run(
+        "UPDATE idempotency_records SET response_status = %s, response_body = %s "
+        "WHERE id = %s AND response_status = 0",
+        (status, json.dumps(body, ensure_ascii=False, default=str), record_id),
+    )
 
 
 def notify(kind, title, message="", link="", user_id=None):
@@ -263,6 +321,13 @@ def session_timeout_minutes():
         return max(0, int(row["v"])) if row else current_app.config["DEFAULT_SESSION_TIMEOUT"]
     except (TypeError, ValueError):
         return current_app.config["DEFAULT_SESSION_TIMEOUT"]
+
+
+def email_login_otp_enabled():
+    row = get_db().one("SELECT setting_value AS v FROM app_settings WHERE setting_key = %s", ("email_login_otp",))
+    if not row:
+        return True
+    return str(row["v"]).strip().lower() not in ("0", "false", "off", "no")
 
 
 def _parse_utc(value):
@@ -353,6 +418,17 @@ def s(data, key, limit=None, required=False, label=None):
         fail(f"Enter {label}.")
     if limit and len(value) > limit:
         fail(f"{label[:1].upper() + label[1:]} must be {limit} characters or fewer.")
+    return value
+
+
+def person_name(data, key, limit, label):
+    value = " ".join(s(data, key, limit, True, label).split())
+    allowed_punctuation = " ,.'’‘-‐‑‒–—"
+    if not any(char.isalpha() for char in value) or any(
+        not (char.isalpha() or unicodedata.category(char).startswith("M") or char in allowed_punctuation)
+        for char in value
+    ):
+        fail("Use letters, spaces, commas, apostrophes, periods, and hyphens only.")
     return value
 
 

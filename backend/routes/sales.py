@@ -43,7 +43,7 @@ def build(db, start=None, end=None, include_all_orders=False):
         params,
     )
     lines = db.all(
-        "SELECT qi.item_id, qi.name, qi.uom, qi.qty, qi.amount, q.quote_date, i.sku, i.category "
+        "SELECT qi.item_id, qi.name, qi.uom, qi.qty, qi.amount, q.quote_date, qi.sku, i.category "
         "FROM quotation_items qi JOIN quotations q ON q.id = qi.quotation_id "
         f"LEFT JOIN inventory_items i ON i.id = qi.item_id WHERE {where}",
         params,

@@ -58,6 +58,7 @@
     const session = readSession();
     if (session && !options.anonymous) headers.Authorization = `Bearer ${session.token}`;
     if (options.background) headers["X-Background"] = "1";   // polling: must not count as activity (idle timeout)
+    if (options.idempotencyKey) headers["X-Idempotency-Key"] = String(options.idempotencyKey);
     if (payload !== undefined) headers["Content-Type"] = "application/json";
 
     let response;
@@ -135,6 +136,10 @@
     put: (path, body) => request("PUT", path, body === undefined ? {} : body),
     patch: (path, body) => request("PATCH", path, body === undefined ? {} : body),
     del: (path) => request("DELETE", path),
+    idempotencyKey: () => {
+      if (window.crypto && typeof window.crypto.randomUUID === "function") return window.crypto.randomUUID();
+      return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+    },
     readSession, writeSession, clearSession, ApiError,
   });
 })();

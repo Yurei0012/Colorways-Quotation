@@ -81,5 +81,13 @@ detailed, filterable/sortable activity log with readable PDF exports.
 * Only the administrator can edit a quotation's status. An employee asks for approval; once the admin approves, **Send via
   email** unlocks and asks for the address. The quotation goes out as a PDF attachment. Editing a quotation clears its approval.
 * Archive: deleted employees, clients, items, suppliers, quotations and presets wait in the Archive until restored or deleted for good.
-* Tests (no MySQL/PHP needed): `python backend/tests/test_api.py`, `python backend/tests/test_mail_and_idle.py`, and
+* **Concurrency and duplicate protection.** Inventory and quotation edits use record versions to reject stale updates.
+  Create requests can use `X-Idempotency-Key` to replay the original response without creating a duplicate record.
+  Structured Activity Log entries retain the actor, affected record, previous values, updated values, outcome and request ID.
+* **Promotions and bundles.** Administrators can create percentage or fixed-peso discounts and item bundles with manual,
+  item/category, minimum-total, or date triggers. The backend validates eligibility and caps combined discounts at 80%.
+  Applied promotion snapshots are stored with saved quotations, so later promotion edits or deletion do not change history.
+* Tests (no MySQL/PHP needed): `python backend/tests/test_api.py`, `python backend/tests/test_phase2.py`,
+  `python backend/tests/test_phase3.py`,
+  `python backend/tests/test_item_code_integrity.py`, `python backend/tests/test_mail_and_idle.py`, and
   `python backend/tests/test_low_stock_notifications.py`. Migration and PDF checks are also available under `backend/tests/`.

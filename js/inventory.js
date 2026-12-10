@@ -42,6 +42,7 @@
 
   const normaliseItem = (raw) => ({
     id: String(raw && raw.id ? raw.id : ""),
+    version: Number(raw && raw.version) || 0,
     name: String((raw && raw.name) || "Untitled item"),
     brand: String((raw && raw.brand) || ""),
     sku: String((raw && raw.sku) || ""),
@@ -68,6 +69,7 @@
   let savedCategories = [];
   let loaded = false;
   let loading = false;
+  const selectedIds = new Set();
 
   const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
@@ -172,6 +174,7 @@
     const name = escapeHtml(item.name);
     return `
       <tr data-id="${escapeHtml(item.id)}">
+        <td class="col-center select-col"><input type="checkbox" data-select-id="${escapeHtml(item.id)}" aria-label="Select ${name}"${selectedIds.has(String(item.id)) ? " checked" : ""}></td>
         <td>
           <div class="product">
             <span class="thumb"><img src="${escapeHtml(imageOf(item))}" alt="" loading="lazy"></span>
@@ -192,10 +195,10 @@
         <td><span class="status status--${status}">${STATUS_LABELS[status]}</span></td>
         <td>
           <div class="inv-actions">
-            <button class="act" type="button" data-action="view" aria-label="View ${name}">${glyph("eye", 15)}</button>
-            <button class="act" type="button" data-action="edit" aria-label="Edit ${name}">${glyph("pencil", 15)}</button>
+            <button class="act" type="button" data-action="view" aria-label="View item ${name}">${glyph("eye", 15)}</button>
+            <button class="act" type="button" data-action="edit" aria-label="Edit item ${name}">${glyph("pencil", 15)}</button>
             <button class="act" type="button" data-action="reorder" aria-haspopup="menu" aria-expanded="false" aria-label="Change position of ${name}">${glyph("reorder", 15)}</button>
-            <button class="act act--delete" type="button" data-action="delete" aria-label="Delete ${name}">${glyph("trash", 15)}</button>
+            <button class="act act--delete" type="button" data-action="delete" aria-label="Delete item ${name}">${glyph("trash", 15)}</button>
           </div>
         </td>
       </tr>`;
@@ -246,10 +249,23 @@
         : items.length
         ? "No items match the current search or filters."
         : "No inventory items yet. Use Add Item to create one.";
-      rows.innerHTML = `<tr><td class="empty" colspan="11">${escapeHtml(text)}</td></tr>`;
+      rows.innerHTML = `<tr><td class="empty" colspan="12">${escapeHtml(text)}</td></tr>`;
     }
 
     renderPager(list.length, pages, slice.length ? start + 1 : 0, start + slice.length);
+    syncSelection();
+  }
+
+  function syncSelection() {
+    const filteredIds = visible().map((item) => String(item.id));
+    const selected = filteredIds.filter((id) => selectedIds.has(id)).length;
+    const selectAll = $("#inv-select-all");
+    selectAll.checked = filteredIds.length > 0 && selected === filteredIds.length;
+    selectAll.indeterminate = selected > 0 && selected < filteredIds.length;
+    $("#inv-selected-count").textContent = `${selectedIds.size} selected`;
+    const hasSelection = selectedIds.size > 0;
+    $("#inv-deselect-all").disabled = !hasSelection;
+    $("#inv-bulk-delete").disabled = !hasSelection;
   }
 
   function fillSelect(select, options, selected) {
@@ -443,6 +459,14 @@
   window.addEventListener("scroll", closeReorder, true);
 
   rows.addEventListener("click", (event) => {
+    const checkbox = event.target.closest("[data-select-id]");
+    if (checkbox) {
+      event.stopPropagation();
+      if (checkbox.checked) selectedIds.add(String(checkbox.dataset.selectId));
+      else selectedIds.delete(String(checkbox.dataset.selectId));
+      syncSelection();
+      return;
+    }
     const button = event.target.closest("[data-action]");
     if (!button) return;
     const id = button.closest("tr").dataset.id;
@@ -470,6 +494,41 @@
         openDelete(item);
         break;
     }
+  });
+
+  $("#inv-select-all").addEventListener("change", (event) => {
+    visible().forEach((item) => {
+      if (event.target.checked) selectedIds.add(String(item.id));
+      else selectedIds.delete(String(item.id));
+    });
+    renderTable();
+  });
+
+  $("#inv-deselect-all").addEventListener("click", () => {
+    selectedIds.clear();
+    renderTable();
+  });
+
+  $("#inv-bulk-delete").addEventListener("click", async () => {
+    const ids = [...selectedIds];
+    if (!ids.length) return;
+    const confirmed = await askConfirm({
+      title: "Archive selected items?",
+      message: `Archive ${ids.length} selected inventory ${ids.length === 1 ? "item" : "items"}?`,
+      confirmText: "Archive",
+      danger: true,
+    });
+    if (!confirmed) return;
+    try {
+      await api.post("/bulk", { operation: "inventory_delete", ids });
+    } catch (error) {
+      reportError(error);
+      return;
+    }
+    selectedIds.clear();
+    items = items.filter((item) => !ids.includes(String(item.id)));
+    renderAll();
+    toast(`${ids.length} inventory ${ids.length === 1 ? "item" : "items"} moved to the Archive.`);
   });
 
   document.addEventListener("error", (event) => {
@@ -537,6 +596,7 @@
   let supplierBefore = "";
   let categoryBefore = "";
   let savingItem = false;
+  let submitKey = "";
 
   const imagePreview = $("#item-image-preview");
   const imageInput = $("#item-image");
@@ -570,6 +630,7 @@
 
   function openItemDialog(item) {
     editingId = item ? item.id : null;
+    submitKey = "";
     itemForm.reset();
     clearItemErrors();
     renderSupplierControls();
@@ -607,7 +668,6 @@
       [fields.retailPrice, fields.wholesalePrice, fields.specialPrice].forEach((input) => { delete input.dataset.manual; });
     } else {
       fields.sku.value = "";
-      api.get("/inventory/next-sku").then((data) => { if (!editingId && !fields.sku.value) fields.sku.value = data.sku; }).catch(() => {});
       fields.retailMarkup.value = "10";
       fields.wholesaleMarkup.value = "5";
       fields.specialMarkup.value = "2";
@@ -620,7 +680,21 @@
     categoryBefore = fields.category.value;
     showImage();
     itemDialog.showModal();
+    if (!item) previewSku();
     fields.name.focus();
+  }
+
+  function previewSku() {
+    const category = fields.category.value;
+    if (!category || category === ADD_CATEGORY) {
+      fields.sku.value = "";
+      return;
+    }
+    api.get(`/inventory/next-sku?category=${encodeURIComponent(category)}`)
+      .then((data) => {
+        if (fields.category.value === category) fields.sku.value = data.sku;
+      })
+      .catch(() => {});
   }
 
   $("#add-item").addEventListener("click", () => openItemDialog(null));
@@ -712,6 +786,9 @@
     }
     categoryBefore = fields.category.value;
     fieldError(fields.category, "");
+    const editing = editingId ? findItem(editingId) : null;
+    if (editing && fields.category.value === editing.category) fields.sku.value = editing.sku;
+    else previewSku();
   });
 
   const parseNumber = (input) => (input.value.trim() === "" ? NaN : Number(input.value));
@@ -818,7 +895,11 @@
     itemMessage.hidden = true;
 
     const editing = editingId ? findItem(editingId) : null;
-    const payload = { ...values, image: pendingImage || suggestImage(values.name, values.category) };
+    const payload = {
+      ...values,
+      image: pendingImage || suggestImage(values.name, values.category),
+      ...(editing ? { version: editing.version } : {}),
+    };
     let record;
 
     try {
@@ -826,12 +907,14 @@
         record = normaliseItem((await api.put(`/inventory/${editing.id}`, payload)).item);
         items[items.indexOf(editing)] = record;
       } else {
-        record = normaliseItem((await api.post("/inventory", payload)).item);
+        if (!submitKey) submitKey = api.idempotencyKey();
+        record = normaliseItem((await api.post("/inventory", payload, { idempotencyKey: submitKey })).item);
         items.push(record);
       }
     } catch (error) {
       savingItem = false;
       $("#item-save").disabled = false;
+      submitKey = "";
       if (error.status === 409) {
         fieldError(fields.sku, error.message);
         fields.sku.focus();
@@ -877,7 +960,7 @@
           const reason = used ? "Still has items" : "Only saved categories can be archived";
           return `<li class="supplier-row" data-id="${escapeHtml(category.id)}">
             <span><strong>${escapeHtml(name)}</strong><small>${used} ${used === 1 ? "item" : "items"}</small></span>
-            <button class="text-btn text-btn--delete" type="button" data-category-delete aria-label="Delete ${escapeHtml(name)}"${disabled ? ` disabled title="${reason}"` : ""}>${glyph("trash", 12)} Delete</button>
+            <button class="icon-action icon-action--danger" type="button" data-category-delete aria-label="Delete category ${escapeHtml(name)}"${disabled ? ` disabled title="Delete category ${escapeHtml(name)} — ${reason}"` : ""}>${glyph("trash", 16)}</button>
           </li>`;
         }).join("")
       : `<li class="supplier-empty">No categories yet.</li>`;
@@ -987,7 +1070,7 @@
           const used = items.filter((item) => sameName(item.supplier, supplier.name)).length;
           return `<li class="supplier-row" data-id="${escapeHtml(supplier.id)}">
             <span><strong>${escapeHtml(supplier.name)}</strong><small>${used} ${used === 1 ? "item" : "items"}</small></span>
-            <button class="text-btn text-btn--delete" type="button" data-supplier-delete aria-label="Delete ${escapeHtml(supplier.name)}"${used ? ' disabled title="Still has items"' : ""}>${glyph("trash", 12)} Delete</button>
+            <button class="icon-action icon-action--danger" type="button" data-supplier-delete aria-label="Delete supplier ${escapeHtml(supplier.name)}"${used ? ` disabled title="Delete supplier ${escapeHtml(supplier.name)} — still has items"` : ""}>${glyph("trash", 16)}</button>
           </li>`;
         }).join("")
       : `<li class="supplier-empty">No suppliers yet.</li>`;

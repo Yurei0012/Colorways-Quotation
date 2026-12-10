@@ -2,7 +2,9 @@
 import base64, json, os, sys, threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.dirname(__file__))
 from app import create_app
+from auth_flow import call_with_login
 
 received, mode = [], {"fail": False}
 
@@ -23,7 +25,7 @@ def check(n, ok, x=""):
     print(("PASS " if ok else "FAIL ") + n + ("" if ok else f" -> {x}")); ok or fails.append(n)
 def call(m, p, tok=None, hdr=None, **kw):
     h = {"Authorization": f"Bearer {tok}"} if tok else {}; h.update(hdr or {})
-    r = getattr(c, m)("/api" + p, headers=h, **kw); return r.status_code, (r.get_json(silent=True) or {})
+    return call_with_login(c, m, p, tok, headers=h, **kw)
 
 A = call("post", "/auth/login", json={"account": "Admin", "password": "test-only-admin-password"})[1]["token"]
 s, d = call("post", "/employees", A, json={"name": "Ana", "email": "ana@x.com", "access": {"quotation": True, "saved": True}})

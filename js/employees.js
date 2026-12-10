@@ -4,16 +4,41 @@
 
   const app = window.Colorways;
   if (!app) return; // app.js bailed out because nobody is signed in
-  const { $, $$, icon, escapeHtml, toast, api, reportError, refreshNotifications, ACCESS, accessMenu } = app;
+  const { $, $$, icon, escapeHtml, toast, api, reportError, refreshNotifications, ACCESS, accessMenu, isPersonName, PERSON_NAME_ERROR, confirm: askConfirm } = app;
 
   const tbody = $("#employee-rows");
   const search = $("#search");
   const count = $("#count");
   const deleteDialog = $("#delete-dialog");
+  const accessDialog = $("#employee-access-dialog");
+  const accessForm = $("#employee-access-form");
+  const bulkAccessMenu = $("#employee-bulk-access-menu");
 
   const drafts = new Map();   // employee id -> unsaved access changes
   let query = "";
   let pendingDelete = null;
+  const selectedIds = new Set();
+  const confirmedSettingsAccessBoxes = new WeakSet();
+  let registerKey = "";
+
+  document.addEventListener("change", async (event) => {
+    const box = event.target.closest('input[data-access="settings"]');
+    if (!box || !box.checked || confirmedSettingsAccessBoxes.has(box)) return;
+
+    event.stopImmediatePropagation();
+    const subject = box.closest("#employee-bulk-access-menu") && selectedIds.size > 1
+      ? "these employees"
+      : "this employee";
+    const confirmed = await askConfirm({
+      title: "Confirm Settings access",
+      message: `Allow ${subject} to access Database saving?`,
+      confirmText: "Allow access",
+    });
+    if (!confirmed) box.checked = false;
+    else confirmedSettingsAccessBoxes.add(box);
+    box.dispatchEvent(new Event("change", { bubbles: true }));
+    if (confirmed) confirmedSettingsAccessBoxes.delete(box);
+  }, true);
 
   let employees = [];
   let loaded = false;
@@ -29,6 +54,7 @@
 
     return `
       <tr data-id="${escapeHtml(emp.id)}">
+        <td class="col-center select-col"><input type="checkbox" data-select-id="${escapeHtml(emp.id)}" aria-label="Select ${name}"${selectedIds.has(String(emp.id)) ? " checked" : ""}></td>
         <td class="cell-name">${name}</td>
         <td>${escapeHtml(emp.email)}</td>
         <td><span class="muted">Not visible</span></td>
@@ -41,7 +67,7 @@
         <td class="col-center">
           <div class="row-actions">
             <button class="text-btn" type="button" data-action="reset-password">Reset password</button>
-            <button class="text-btn text-btn--delete" type="button" data-action="delete" aria-label="Delete ${name}">${icon("trash", 12)} Delete</button>
+            <button class="icon-action icon-action--danger" type="button" data-action="delete" aria-label="Delete employee ${name}">${icon("trash", 16)}</button>
           </div>
         </td>
       </tr>`;
@@ -68,9 +94,20 @@
         : employees.length
           ? `No employees match “${query.trim()}”.`
           : "No employees yet. Register one with the form on the right.";
-      tbody.innerHTML = `<tr><td class="empty" colspan="6">${escapeHtml(text)}</td></tr>`;
+      tbody.innerHTML = `<tr><td class="empty" colspan="7">${escapeHtml(text)}</td></tr>`;
     }
     updateCount(list.length);
+    syncSelection();
+  }
+
+  function syncSelection() {
+    const filteredIds = employees.filter(matches).map((employee) => String(employee.id));
+    const selected = filteredIds.filter((id) => selectedIds.has(id)).length;
+    const selectAll = $("#employee-select-all");
+    selectAll.checked = filteredIds.length > 0 && selected === filteredIds.length;
+    selectAll.indeterminate = selected > 0 && selected < filteredIds.length;
+    $("#employee-selected-count").textContent = `${selectedIds.size} selected`;
+    $("#employee-bulk-bar").hidden = selectedIds.size === 0;
   }
 
   // Re-render one row in place (keeps scroll position and, optionally, focus).
@@ -106,6 +143,14 @@
   });
 
   tbody.addEventListener("click", async (event) => {
+    const checkbox = event.target.closest("[data-select-id]");
+    if (checkbox) {
+      event.stopPropagation();
+      if (checkbox.checked) selectedIds.add(String(checkbox.dataset.selectId));
+      else selectedIds.delete(String(checkbox.dataset.selectId));
+      syncSelection();
+      return;
+    }
     const button = event.target.closest("[data-action]");
     if (!button || button.disabled) return;
     const emp = findEmployee(button.closest("tr").dataset.id);
@@ -159,6 +204,77 @@
         deleteDialog.showModal();
         break;
     }
+  });
+
+  $("#employee-select-all").addEventListener("change", (event) => {
+    employees.filter(matches).forEach((employee) => {
+      if (event.target.checked) selectedIds.add(String(employee.id));
+      else selectedIds.delete(String(employee.id));
+    });
+    render();
+  });
+
+  $("#employee-deselect-all").addEventListener("click", () => {
+    selectedIds.clear();
+    render();
+  });
+
+  $("#employee-bulk-delete").addEventListener("click", async () => {
+    const ids = [...selectedIds];
+    if (!ids.length) return;
+    const confirmed = await askConfirm({
+      title: "Archive selected employees?",
+      message: `Archive ${ids.length} selected ${ids.length === 1 ? "employee" : "employees"}?`,
+      confirmText: "Archive",
+      danger: true,
+    });
+    if (!confirmed) return;
+    try {
+      await api.post("/bulk", { operation: "employee_delete", ids });
+    } catch (error) {
+      reportError(error);
+      return;
+    }
+    selectedIds.clear();
+    employees = employees.filter((employee) => !ids.includes(String(employee.id)));
+    render();
+    toast(`${ids.length} ${ids.length === 1 ? "employee" : "employees"} moved to the Archive.`);
+  });
+
+  $("#employee-bulk-access").addEventListener("click", () => {
+    const ids = [...selectedIds];
+    if (!ids.length) return;
+    $("#employee-access-lead").textContent =
+      `Apply the selected workspace access to ${ids.length} ${ids.length === 1 ? "employee" : "employees"}.`;
+    bulkAccessMenu.innerHTML = accessMenu.html({}, {
+      id: "employee-bulk-access",
+      inline: true,
+      hint: "No access selected. Selected accounts will be restricted.",
+    });
+    accessMenu.bind(bulkAccessMenu);
+    accessDialog.showModal();
+  });
+
+  accessForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const ids = [...selectedIds];
+    if (!ids.length) return;
+    const access = accessMenu.read($("[data-access-menu]", bulkAccessMenu));
+    try {
+      await api.post("/bulk", { operation: "employee_access", ids, access });
+    } catch (error) {
+      reportError(error);
+      return;
+    }
+    const selected = employees.filter((employee) => selectedIds.has(String(employee.id)));
+    selected.forEach((employee) => { employee.access = { ...access }; });
+    selectedIds.clear();
+    accessDialog.close();
+    render();
+    toast(`Workspace access updated for ${selected.length} ${selected.length === 1 ? "employee" : "employees"}.`);
+  });
+  accessDialog.querySelectorAll("[data-close]").forEach((button) => {
+    button.addEventListener("click", () => accessDialog.close());
   });
 
   $("#confirm-delete").addEventListener("click", async () => {
@@ -232,6 +348,7 @@
     const name = nameInput.value.trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fieldError(emailInput, "Enter a valid email address.");
     if (!name) fieldError(nameInput, "Enter the employee's name.");
+    else if (!isPersonName(name)) fieldError(nameInput, PERSON_NAME_ERROR);
     const firstInvalid = $("[aria-invalid='true']", form);
     if (firstInvalid) { firstInvalid.focus(); return; }
 
@@ -242,7 +359,8 @@
     $(".btn__label", submit).textContent = "Registering…";
     let result;
     try {
-      result = await api.post("/employees", { name, email, access });
+      if (!registerKey) registerKey = api.idempotencyKey();
+      result = await api.post("/employees", { name, email, access }, { idempotencyKey: registerKey });
     } catch (error) {
       if (error.status === 409) { fieldError(emailInput, error.message); emailInput.focus(); }
       else showMessage(error.message, "error");
@@ -253,6 +371,7 @@
     }
 
     employees.push(result.employee);
+    registerKey = "";
     render();
     form.reset();
     resetAccessMenu();

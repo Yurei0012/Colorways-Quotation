@@ -2,6 +2,7 @@
 
 All SQL in the project is written once with %s placeholders and plain SQL that both engines accept,
 so only the table definitions below differ per engine."""
+import json
 import re
 import sqlite3
 from datetime import datetime, timezone
@@ -154,6 +155,7 @@ CREATE TABLE IF NOT EXISTS inventory_items (
   notes TEXT NULL,
   image {long_text} NULL,
   sort_order INT NOT NULL DEFAULT 0,
+  version INT NOT NULL DEFAULT 0,
   created_at DATETIME NOT NULL,
   updated_at DATETIME NOT NULL,
   FOREIGN KEY (supplier_id) REFERENCES suppliers(id)
@@ -199,7 +201,11 @@ CREATE TABLE IF NOT EXISTS quotations (
   approval_at DATETIME NULL,
   approval_requested_by_id INT NULL,
   sent_to VARCHAR(190) NOT NULL DEFAULT '',
-  sent_at DATETIME NULL
+  sent_at DATETIME NULL,
+  version INT NOT NULL DEFAULT 0,
+  subtotal DECIMAL(14,2) NOT NULL DEFAULT 0,
+  discount_total DECIMAL(14,2) NOT NULL DEFAULT 0,
+  promotion_snapshot {long_text} NULL
 ){tail};
 CREATE TABLE IF NOT EXISTS quotation_items (
   id {pk},
@@ -213,7 +219,43 @@ CREATE TABLE IF NOT EXISTS quotation_items (
   qty INT NOT NULL DEFAULT 1,
   unit_price DECIMAL(12,2) NOT NULL DEFAULT 0,
   amount DECIMAL(14,2) NOT NULL DEFAULT 0,
+  sku VARCHAR(60) NOT NULL DEFAULT '',
   FOREIGN KEY (quotation_id) REFERENCES quotations(id) ON DELETE CASCADE
+){tail};
+CREATE TABLE IF NOT EXISTS promotions (
+  id {pk},
+  name VARCHAR(120) NOT NULL,
+  kind VARCHAR(20) NOT NULL,
+  discount_type VARCHAR(20) NOT NULL,
+  discount_value DECIMAL(12,2) NOT NULL DEFAULT 0,
+  trigger_type VARCHAR(20) NOT NULL DEFAULT 'manual',
+  trigger_value {long_text} NULL,
+  start_date DATE NULL,
+  end_date DATE NULL,
+  active TINYINT NOT NULL DEFAULT 1,
+  stackable TINYINT NOT NULL DEFAULT 0,
+  is_template TINYINT NOT NULL DEFAULT 0,
+  created_by_id INT NULL,
+  created_at DATETIME NOT NULL,
+  updated_at DATETIME NOT NULL
+){tail};
+CREATE TABLE IF NOT EXISTS promotion_items (
+  id {pk},
+  promotion_id INT NOT NULL,
+  item_id INT NOT NULL,
+  quantity INT NOT NULL DEFAULT 1,
+  FOREIGN KEY (promotion_id) REFERENCES promotions(id) ON DELETE CASCADE
+){tail};
+CREATE TABLE IF NOT EXISTS item_code_sequences (
+  category_key VARCHAR(160) NOT NULL PRIMARY KEY,
+  code_prefix VARCHAR(20) NOT NULL,
+  next_number INT NOT NULL DEFAULT 0,
+  updated_at DATETIME NOT NULL
+){tail};
+CREATE TABLE IF NOT EXISTS item_code_registry (
+  code VARCHAR(60) NOT NULL PRIMARY KEY,
+  category_key VARCHAR(160) NOT NULL,
+  assigned_at DATETIME NOT NULL
 ){tail};
 CREATE TABLE IF NOT EXISTS presets (
   id {pk},
@@ -230,7 +272,25 @@ CREATE TABLE IF NOT EXISTS activity_logs (
   activity VARCHAR(120) NOT NULL,
   module VARCHAR(60) NOT NULL,
   category VARCHAR(40) NOT NULL DEFAULT 'Other',
-  detail TEXT NULL
+  detail TEXT NULL,
+  affected_type VARCHAR(30) NOT NULL DEFAULT '',
+  affected_id VARCHAR(64) NOT NULL DEFAULT '',
+  previous_values {long_text} NULL,
+  updated_values {long_text} NULL,
+  outcome VARCHAR(20) NOT NULL DEFAULT 'success',
+  request_id VARCHAR(64) NOT NULL DEFAULT ''
+){tail};
+CREATE TABLE IF NOT EXISTS idempotency_records (
+  id {pk},
+  user_id INT NOT NULL,
+  idempotency_key VARCHAR(128) NOT NULL,
+  method VARCHAR(10) NOT NULL,
+  path VARCHAR(255) NOT NULL,
+  request_hash VARCHAR(64) NOT NULL,
+  response_status INT NOT NULL DEFAULT 0,
+  response_body {long_text} NULL,
+  created_at DATETIME NOT NULL,
+  UNIQUE (user_id, idempotency_key)
 ){tail};
 CREATE TABLE IF NOT EXISTS notifications (
   id {pk},
@@ -265,6 +325,14 @@ CREATE TABLE IF NOT EXISTS profile_codes (
   used TINYINT NOT NULL DEFAULT 0,
   created_at DATETIME NOT NULL
 ){tail};
+CREATE TABLE IF NOT EXISTS trusted_devices (
+  id {pk},
+  user_id INT NOT NULL,
+  token_hash VARCHAR(64) NOT NULL UNIQUE,
+  expires_at DATETIME NOT NULL,
+  created_at DATETIME NOT NULL,
+  last_used_at DATETIME NULL
+){tail};
 CREATE TABLE IF NOT EXISTS revoked_tokens (
   token_id VARCHAR(64) NOT NULL PRIMARY KEY,
   expires_at DATETIME NOT NULL,
@@ -284,12 +352,15 @@ CREATE TABLE IF NOT EXISTS archive (
 """
     indexes = [
         "CREATE INDEX idx_inventory_sku ON inventory_items (sku)",
+        "CREATE UNIQUE INDEX idx_inventory_sku_unique ON inventory_items (sku)",
+        "CREATE UNIQUE INDEX idx_item_code_prefix ON item_code_sequences (code_prefix)",
         "CREATE INDEX idx_quotations_client ON quotations (client_id)",
         "CREATE INDEX idx_qitems_quotation ON quotation_items (quotation_id)",
         "CREATE INDEX idx_logs_at ON activity_logs (logged_at)",
         "CREATE INDEX idx_archive_type ON archive (entity_type)",
         "CREATE INDEX idx_notifications_user ON notifications (user_id, read_at)",
         "CREATE INDEX idx_revoked_tokens_expiry ON revoked_tokens (expires_at)",
+        "CREATE INDEX idx_trusted_devices_user ON trusted_devices (user_id, expires_at)",
     ]
     return [s.strip() for s in tables.split(";") if s.strip()], indexes
 
@@ -317,6 +388,18 @@ MIGRATIONS = [
     ("quotations", "sent_to", "VARCHAR(190) NOT NULL DEFAULT ''"),
     ("quotations", "sent_at", "DATETIME NULL"),
     ("activity_logs", "category", "VARCHAR(40) NOT NULL DEFAULT 'Other'"),
+    ("quotation_items", "sku", "VARCHAR(60) NOT NULL DEFAULT ''"),
+    ("inventory_items", "version", "INT NOT NULL DEFAULT 0"),
+    ("quotations", "version", "INT NOT NULL DEFAULT 0"),
+    ("activity_logs", "affected_type", "VARCHAR(30) NOT NULL DEFAULT ''"),
+    ("activity_logs", "affected_id", "VARCHAR(64) NOT NULL DEFAULT ''"),
+    ("activity_logs", "previous_values", "TEXT NULL"),
+    ("activity_logs", "updated_values", "TEXT NULL"),
+    ("activity_logs", "outcome", "VARCHAR(20) NOT NULL DEFAULT 'success'"),
+    ("activity_logs", "request_id", "VARCHAR(64) NOT NULL DEFAULT ''"),
+    ("quotations", "subtotal", "DECIMAL(14,2) NOT NULL DEFAULT 0"),
+    ("quotations", "discount_total", "DECIMAL(14,2) NOT NULL DEFAULT 0"),
+    ("quotations", "promotion_snapshot", "TEXT NULL"),
 ]
 
 
@@ -334,6 +417,144 @@ def insert_row(conn, table, row, columns):
     if "id" in cols and conn.one(f"SELECT id FROM {table} WHERE id = %s", (row["id"],)):
         cols.remove("id")
     return conn.run(f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({', '.join(['%s'] * len(cols))})", [row[c] for c in cols])
+
+
+def item_code_prefix(category):
+    """Derive a category prefix from the initials of its words."""
+    words = re.findall(r"[A-Za-z0-9]+", str(category or ""))
+    prefix = "".join(word[0] for word in words).upper()
+    return prefix or "ITEM"
+
+
+def _category_key(category):
+    return str(category or "Uncategorized").strip().casefold() or "uncategorized"
+
+
+def ensure_item_code_sequence(db, category):
+    """Return a category sequence, resolving prefix collisions deterministically."""
+    category_key = _category_key(category)
+    row = db.one("SELECT code_prefix FROM item_code_sequences WHERE category_key = %s", (category_key,))
+    if row:
+        return row["code_prefix"]
+
+    base = item_code_prefix(category)
+    for attempt in range(100):
+        prefix = base if attempt == 0 else f"{base}{attempt + 1}"
+        if db.one("SELECT category_key FROM item_code_sequences WHERE code_prefix = %s", (prefix,)):
+            continue
+        try:
+            db.run(
+                "INSERT INTO item_code_sequences (category_key, code_prefix, next_number, updated_at) "
+                "VALUES (%s, %s, 0, %s)",
+                (category_key, prefix, now_str()),
+            )
+            return prefix
+        except IntegrityError:
+            row = db.one("SELECT code_prefix FROM item_code_sequences WHERE category_key = %s", (category_key,))
+            if row:
+                return row["code_prefix"]
+    raise RuntimeError("Could not allocate a unique item-code prefix.")
+
+
+def next_sku(db, category):
+    """Preview the next available code without advancing the category sequence."""
+    prefix = ensure_item_code_sequence(db, category)
+    row = db.one("SELECT next_number FROM item_code_sequences WHERE category_key = %s", (_category_key(category),))
+    number = int(row["next_number"]) + 1
+    while db.one("SELECT code FROM item_code_registry WHERE code = %s", (f"{prefix}-{number:03d}",)):
+        number += 1
+    return f"{prefix}-{number:03d}"
+
+
+def allocate_item_code(db, category):
+    """Atomically allocate a category code. Allocated codes are retained forever."""
+    prefix = ensure_item_code_sequence(db, category)
+    category_key = _category_key(category)
+    for _ in range(10000):
+        db.run(
+            "UPDATE item_code_sequences SET next_number = next_number + 1, updated_at = %s "
+            "WHERE category_key = %s",
+            (now_str(), category_key),
+        )
+        row = db.one("SELECT next_number FROM item_code_sequences WHERE category_key = %s", (category_key,))
+        code = f"{prefix}-{int(row['next_number']):03d}"
+        if db.one("SELECT code FROM item_code_registry WHERE code = %s", (code,)):
+            continue
+        try:
+            db.run(
+                "INSERT INTO item_code_registry (code, category_key, assigned_at) VALUES (%s, %s, %s)",
+                (code, category_key, now_str()),
+            )
+            return code
+        except IntegrityError:
+            continue
+    raise RuntimeError("Could not allocate a unique item code.")
+
+
+def _backfill_item_code_integrity(conn):
+    """Seed code history and category sequences for databases created before this feature."""
+    registry = {}
+    inventory = conn.all("SELECT id, sku, category FROM inventory_items")
+    for row in inventory:
+        code = str(row["sku"] or "").strip()
+        if code:
+            registry[code.casefold()] = (code, _category_key(row["category"]))
+
+    archived = conn.all("SELECT subtitle, payload FROM archive WHERE entity_type = %s", ("inventory",))
+    for row in archived:
+        code = str(row["subtitle"] or "").strip()
+        category = "Uncategorized"
+        try:
+            payload = json.loads(row["payload"])
+            category = payload.get("category") or category
+        except (TypeError, ValueError):
+            pass
+        if code:
+            registry.setdefault(code.casefold(), (code, _category_key(category)))
+
+    for code, category_key in registry.values():
+        if not conn.one("SELECT code FROM item_code_registry WHERE code = %s", (code,)):
+            conn.run(
+                "INSERT INTO item_code_registry (code, category_key, assigned_at) VALUES (%s, %s, %s)",
+                (code, category_key, now_str()),
+            )
+
+    categories = {row["category"] for row in inventory if row["category"]}
+    categories.update(row["name"] for row in conn.all("SELECT name FROM inventory_categories"))
+    for category in sorted(categories, key=str.casefold):
+        prefix = ensure_item_code_sequence(conn, category)
+        category_key = _category_key(category)
+        maximum = 0
+        for row in inventory:
+            if _category_key(row["category"]) != category_key:
+                continue
+            match = re.fullmatch(re.escape(prefix) + r"-(\d+)", str(row["sku"] or ""), re.IGNORECASE)
+            if match:
+                maximum = max(maximum, int(match.group(1)))
+        if maximum:
+            conn.run(
+                "UPDATE item_code_sequences SET next_number = %s, updated_at = %s "
+                "WHERE category_key = %s AND next_number < %s",
+                (maximum, now_str(), category_key, maximum),
+            )
+
+    for row in inventory:
+        conn.run(
+            "UPDATE quotation_items SET sku = %s WHERE item_id = %s AND (sku IS NULL OR sku = '')",
+            (row["sku"], row["id"]),
+        )
+    for row in archived:
+        try:
+            payload = json.loads(row["payload"])
+            item_id = payload.get("id")
+            code = payload.get("sku")
+            if item_id and code:
+                conn.run(
+                    "UPDATE quotation_items SET sku = %s WHERE item_id = %s AND (sku IS NULL OR sku = '')",
+                    (code, item_id),
+                )
+        except (TypeError, ValueError):
+            pass
 
 
 # ---------------------------------------------------------------- connections
@@ -410,6 +631,9 @@ def init_db(app):
     for table, column, ddl in MIGRATIONS:
         if not _has_column(conn, table, column):
             conn.run(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+    _backfill_item_code_integrity(conn)
+    conn.run("UPDATE quotations SET subtotal = total WHERE subtotal = 0 AND discount_total = 0")
+    conn.run("UPDATE quotations SET promotion_snapshot = %s WHERE promotion_snapshot IS NULL", ("[]",))
     conn.run("UPDATE quotations SET status = %s WHERE status = %s", ("Pending", "Not Ordered"))
     conn.commit()
 

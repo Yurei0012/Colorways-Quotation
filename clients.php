@@ -15,6 +15,11 @@ page_start(['title' => 'Clients', 'page' => 'clients', 'access' => 'clients', 'c
           <input id="search" type="search" placeholder="Search" autocomplete="off" aria-label="Search clients">
         </label>
         <span class="count" id="count" aria-live="polite"></span>
+        <div class="bulk-bar" id="client-bulk-bar" hidden>
+          <span id="client-selected-count">0 selected</span>
+          <button class="button button--ghost button--sm" type="button" id="client-deselect-all">Deselect all</button>
+          <button class="button button--danger-outline button--sm" type="button" id="client-bulk-delete">Archive selected</button>
+        </div>
       </div>
 
       <div class="clients-layout">
@@ -22,6 +27,7 @@ page_start(['title' => 'Clients', 'page' => 'clients', 'access' => 'clients', 'c
           <table class="data">
             <thead>
               <tr>
+                <th scope="col" class="col-center select-col"><input id="client-select-all" type="checkbox" aria-label="Select all filtered clients"></th>
                 <th scope="col">Company ID</th>
                 <th scope="col">Company Name</th>
                 <th scope="col">TIN Number</th>

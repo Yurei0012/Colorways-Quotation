@@ -4,7 +4,7 @@
 
   const app = window.Colorways;
   if (!app) return; // app.js bailed out because nobody is signed in
-  const { $, $$, api, reportError, toast, fieldError, isAdmin, confirm: askConfirm } = app;
+  const { $, $$, api, reportError, toast, fieldError, isPersonName, PERSON_NAME_ERROR, isAdmin, confirm: askConfirm } = app;
   const auth = window.ColorwaysAuth;
   const theme = window.ColorwaysTheme;
 
@@ -71,6 +71,7 @@
     const email = emailInput.value.trim();
 
     if (!name) fieldError(nameInput, "Enter your name.");
+    else if (!isPersonName(name)) fieldError(nameInput, PERSON_NAME_ERROR);
     if (!EMAIL_RE.test(email)) {
       fieldError(emailInput, "Enter a valid email address.");
     }
@@ -481,6 +482,35 @@
     });
   }
   if (isAdmin) initTimeout();
+
+  /* ---------- Email sign-in verification (administrator only) ---------- */
+
+  function initLoginSecurity() {
+    const toggle = $("#login-security-toggle");
+    if (!toggle) return;
+    let saving = false;
+    api.get("/settings/security").then((data) => {
+      toggle.setAttribute("aria-checked", String(Boolean(data.emailLoginOtp)));
+    }).catch(reportError);
+
+    toggle.addEventListener("click", async () => {
+      if (!requireAdmin() || saving) return;
+      const enabled = toggle.getAttribute("aria-checked") !== "true";
+      saving = true;
+      toggle.disabled = true;
+      try {
+        const saved = await api.put("/settings/security", { emailLoginOtp: enabled });
+        toggle.setAttribute("aria-checked", String(saved.emailLoginOtp));
+        toast(saved.emailLoginOtp ? "Email sign-in verification enabled." : "Email sign-in verification disabled.");
+      } catch (error) {
+        reportError(error);
+      } finally {
+        saving = false;
+        toggle.disabled = false;
+      }
+    });
+  }
+  if (isAdmin) initLoginSecurity();
 
   /* ---------- Dark mode ---------- */
 
