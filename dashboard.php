@@ -6,7 +6,7 @@ page_start(['title' => 'Dashboard', 'page' => 'dashboard', 'role' => 'admin', 'c
     <main class="content dashboard">
       <div class="dashboard__heading">
         <div class="dashboard__title">
-          <span class="dashboard__title-icon"><i data-icon="grid" data-size="24"></i></span>
+          
           <div>
             <h1>Dashboard</h1>
             <p>Inventory, activity, and saved quotations at a glance.</p>

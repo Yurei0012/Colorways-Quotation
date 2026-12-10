@@ -39,17 +39,6 @@ page_start(['title' => 'Log', 'page' => 'log', 'role' => 'admin', 'crumb' => 'Em
         <button class="button button--ghost" type="button" id="export-all"><i data-icon="download" data-size="14"></i> Export PDF</button>
       </div>
 
-      <div class="notice">
-        <div class="notice__main">
-          <i data-icon="shield" data-size="16"></i>
-          <div>
-            <strong>Administrator access</strong>
-            <p>Editing, adding and deleting inventory items requires admin authorization. Non-administrators cannot access this section.</p>
-          </div>
-        </div>
-        <span class="notice__side"><i data-icon="lock" data-size="13"></i> Restricted section</span>
-      </div>
-
       <div class="table-wrap">
         <table class="data">
           <thead>

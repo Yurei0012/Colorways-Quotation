@@ -6,7 +6,7 @@ page_start(['title' => 'Saved Quotations', 'page' => 'saved', 'access' => 'saved
       <header class="saved-heading">
         <div>
           <h1>Saved Quotations</h1>
-          <div class="rainbow" aria-hidden="true"></div>
+          <p class="page-head__description">Browse past quotations, review their status, and preview a selected document.</p>
         </div>
         <a class="button button--ghost saved-clients" href="clients.php">
           <i data-icon="clients" data-size="15"></i> Clients

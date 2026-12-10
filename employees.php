@@ -4,7 +4,10 @@ page_start(['title' => 'Employees', 'page' => 'employees', 'role' => 'admin', 'c
 ?>
     <main class="content">
       <div class="page-head">
-        <h1>Welcome Admin</h1>
+        <div class="page-head__copy">
+          <h1>Welcome Admin</h1>
+          <p class="page-head__description">Manage employee accounts, workspace access, and password resets.</p>
+        </div>
         <div class="search">
           <i data-icon="search" data-size="16"></i>
           <input id="search" type="text" placeholder="Search" aria-label="Search employees" autocomplete="off">

@@ -4,7 +4,10 @@ page_start(['title' => 'Archive', 'page' => 'archive', 'role' => 'admin', 'crumb
 ?>
     <main class="content">
       <div class="page-head">
-        <h1>Archive</h1>
+        <div class="page-head__copy">
+          <h1>Archive</h1>
+          <p class="page-head__description">Restore archived records or permanently remove them from the workspace.</p>
+        </div>
         <div class="search">
           <i data-icon="search" data-size="16"></i>
           <input id="search" type="text" placeholder="Search" aria-label="Search the archive" autocomplete="off">
@@ -24,17 +27,6 @@ page_start(['title' => 'Archive', 'page' => 'archive', 'role' => 'admin', 'crumb
         <div class="page-actions">
           <button class="button button--ghost" type="button" id="empty-archive"><i data-icon="trash" data-size="14"></i> Empty archive</button>
         </div>
-      </div>
-
-      <div class="notice">
-        <div class="notice__main">
-          <i data-icon="shield" data-size="16"></i>
-          <div>
-            <strong>Deleted items wait here</strong>
-            <p>Anything deleted in the workspace is kept in the archive. Restore it, or delete it permanently (this cannot be undone).</p>
-          </div>
-        </div>
-        <span class="notice__side"><i data-icon="lock" data-size="13"></i> Restricted section</span>
       </div>
 
       <div class="table-wrap">

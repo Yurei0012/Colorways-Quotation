@@ -188,7 +188,7 @@
       <nav class="sidebar__nav" aria-label="Workspace">${items}</nav>
       <div class="sidebar__foot">
         <hr class="sidebar__rule">
-        <button class="nav-item" type="button" data-logout title="Back to login">${icon("back", 20)}<span>Back to login</span></button>
+        <button class="nav-item" type="button" data-logout title="Logout">${icon("back", 20)}<span>Logout</span></button>
         <div class="sidebar__bar rainbow" aria-hidden="true"></div>
       </div>`;
 

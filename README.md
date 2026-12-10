@@ -44,7 +44,7 @@ How it fits together: **Apache (XAMPP)** serves the PHP pages → the pages' Jav
 1. XAMPP: Apache + MySQL running.
 2. Open a terminal in this project's `backend` folder and run `python app.py`; leave it running. This sales-enabled copy
    uses port 5001 so it does not replace another Colorways API.
-3. Open `http://localhost/Colorways-Quotation-security-updates-and-polishing/index.html` in a browser.
+3. Open `http://localhost/Colorways/index.html` in a browser.
    VS Code Live Server redirects to that Apache URL because Live Server does not execute PHP.
    Before first startup, configure `ADMIN_ACCOUNT`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` in `backend/.env` for a fresh
    installation. Existing administrator accounts keep their current passwords.

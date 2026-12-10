@@ -4,7 +4,7 @@ page_start(['title' => 'Inventory', 'page' => 'inventory', 'access' => 'inventor
 ?>
     <main class="content inv" aria-label="Inventory">
       <div class="inv-head">
-        <span class="inv-head__icon" aria-hidden="true"><i data-icon="box" data-size="26"></i></span>
+        
         <div class="inv-head__text">
           <div class="inv-head__title">
             <h1>Inventory</h1>

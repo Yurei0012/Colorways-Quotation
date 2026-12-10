@@ -204,7 +204,7 @@
 .quotation-document__signature strong { margin-top: 4px; }
 .quotation-document__generated { margin-top: 45px; text-align: center; letter-spacing: .03em; }
 
-.saved-document-preview { color: #252525; font-family: "Courier New", monospace; font-size: 6.5px; line-height: 1.35; }
+.saved-document-preview { width: 520px; flex: none; padding: 20px 22px 18px; color: #252525; font-family: "Courier New", monospace; font-size: 6.5px; line-height: 1.35; zoom: 1; }
 .saved-document-brand { display: grid; justify-items: center; text-align: center; font-family: Arial, sans-serif; }
 .saved-document-brand img { width: 68px; max-width: 100%; margin-bottom: 2px; aspect-ratio: 900 / 462; object-fit: cover; object-position: 50% 44.3%; }
 .saved-document-brand strong { font-size: 8px; }

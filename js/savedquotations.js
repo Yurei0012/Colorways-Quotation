@@ -38,6 +38,8 @@
   let searchTerm = "";
 
   const rows = $("#saved-quotation-rows");
+  const paper = $("#quotation-paper");
+  const paperWrap = paper.parentElement;
   const searchInput = $("#saved-search");
   const sortSelect = $("#saved-sort");
   const statusDialog = $("#status-dialog");
@@ -45,6 +47,8 @@
   const pdfPreviewDialog = $("#pdf-preview-dialog");
   const pdfPagesHost = $("#pdf-preview-pages");
   const ITEMS_PER_PDF_PAGE = 10;
+  const PREVIEW_PAGE_WIDTH = 520;
+  const PREVIEW_PAGE_HEIGHT = PREVIEW_PAGE_WIDTH * 297 / 210;
   let activePdfPage = 0;
 
   const esc = (value) => escapeHtml(String(value ?? ""));
@@ -105,9 +109,9 @@
   }
 
   function renderPaper(quotation) {
-    const paper = $("#quotation-paper");
     if (!quotation) {
       paper.innerHTML = `<div class="saved-paper-empty">Choose a saved quotation to see its preview.</div>`;
+      fitQuotationPreview();
       return;
     }
 
@@ -130,6 +134,34 @@
         <div class="saved-document-signature"><strong>RYUJI S. FLORENDO</strong><span>COLORWAYS OFFICE AND SCHOOL SUPPLIES</span></div>
         <p class="saved-document-generated">*** THIS IS SYSTEM GENERATED QUOTATION ***</p>
       </div>`;
+    fitQuotationPreview();
+  }
+
+  function fitQuotationPreview() {
+    const wrapStyle = window.getComputedStyle(paperWrap);
+    const availableWidth = paperWrap.clientWidth - parseFloat(wrapStyle.paddingLeft) - parseFloat(wrapStyle.paddingRight);
+    const availableHeight = paperWrap.clientHeight - parseFloat(wrapStyle.paddingTop) - parseFloat(wrapStyle.paddingBottom);
+    if (availableWidth <= 0 || availableHeight <= 0) return;
+
+    const pageScale = Math.min(1, availableWidth / PREVIEW_PAGE_WIDTH, availableHeight / PREVIEW_PAGE_HEIGHT);
+    paper.style.width = `${PREVIEW_PAGE_WIDTH * pageScale}px`;
+    paper.style.height = `${PREVIEW_PAGE_HEIGHT * pageScale}px`;
+
+    const documentPreview = paper.querySelector(".saved-document-preview");
+    if (!documentPreview) return;
+    documentPreview.style.zoom = "1";
+    const documentWidth = documentPreview.scrollWidth;
+    const documentHeight = documentPreview.scrollHeight;
+    if (!documentWidth || !documentHeight) return;
+    const documentScale = Math.min(1, paper.clientWidth / documentWidth, paper.clientHeight / documentHeight);
+    documentPreview.style.zoom = String(documentScale);
+  }
+
+  if (typeof ResizeObserver === "function") {
+    const previewResizeObserver = new ResizeObserver(fitQuotationPreview);
+    previewResizeObserver.observe(paperWrap);
+  } else {
+    window.addEventListener("resize", fitQuotationPreview);
   }
 
   function documentMoney(value) {
