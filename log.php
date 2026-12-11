@@ -7,7 +7,7 @@ page_start(['title' => 'Log', 'page' => 'log', 'role' => 'admin', 'crumb' => 'Em
         <h1>Welcome Admin</h1>
         <div class="search">
           <i data-icon="search" data-size="16"></i>
-          <input id="search" type="text" placeholder="Search" aria-label="Search the activity log" autocomplete="off">
+          <input id="search" type="text" maxlength="100" placeholder="Search" aria-label="Search the activity log" autocomplete="off">
         </div>
         <p class="count" id="count" aria-live="polite"></p>
         <div class="page-actions">
@@ -48,7 +48,7 @@ page_start(['title' => 'Log', 'page' => 'log', 'role' => 'admin', 'crumb' => 'Em
               <th scope="col">Activity</th>
               <th scope="col">Type</th>
               <th scope="col">Module</th>
-              <th scope="col" class="col-center">Actions</th>
+              <th scope="col" class="col-center">Details</th>
               <th scope="col" class="col-center">PDF</th>
             </tr>
           </thead>
@@ -73,7 +73,7 @@ page_start(['title' => 'Log', 'page' => 'log', 'role' => 'admin', 'crumb' => 'Em
     </div>
     <div class="modal__foot">
       <button class="button button--ghost" type="button" data-close>Close</button>
-      <button class="button" type="button" id="d-export">Export PDF</button>
+      <button class="button" type="button" id="d-export"><i data-icon="download" data-size="14"></i> Export PDF</button>
     </div>
   </dialog>
 <?php page_end(); ?>

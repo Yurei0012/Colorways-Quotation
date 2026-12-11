@@ -134,7 +134,9 @@ def build_pdf(q, footer=None, client=None, terms=None):
 
     rows = [[p(h, bold) for h in ("QTY", "UOM", "ITEM", "DESCRIPTION", "UNIT PRICE", "TOTAL PRICE")]]
     for it in q["items"]:
-        rows.append([p(it["qty"]), p(it["uom"] or "—"), p(it["name"]), p(it["description"] or it["brand"] or "—"),
+        code = f" [{it['sku']}]" if it.get("sku") else ""
+        rows.append([p(it["qty"]), p(it["uom"] or "—"), p(f"{it['name']}{code}"),
+                     p(it["description"] or it["brand"] or "—"),
                      p(money(it["unitPrice"]), right), p(money(it["amount"]), right)])
     table = Table(rows, colWidths=[11 * mm, 14 * mm, 32 * mm, 54 * mm, 31 * mm, 32 * mm], repeatRows=1)
     table.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LINEABOVE", (0, 0), (-1, 0), 0.6, colors.HexColor("#444444"), None, (2, 2)),
@@ -143,7 +145,14 @@ def build_pdf(q, footer=None, client=None, terms=None):
                                ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]))
     story += [table, Spacer(1, 3 * mm), p("**** NOTHING FOLLOWS ****", center), Spacer(1, 4 * mm),
               HRFlowable(width="100%", thickness=0.6, dash=(2, 2), color=colors.HexColor("#444444")),
-              p(f"TOTAL QUOTED PRICE:   {money(q['total'])}", ParagraphStyle("t", parent=bold, alignment=TA_RIGHT)), Spacer(1, 6 * mm)]
+              p(f"TOTAL QUOTED PRICE:   {money(q['total'])}", ParagraphStyle("t", parent=bold, alignment=TA_RIGHT))]
+    if q.get("discountTotal", 0):
+        names = ", ".join(str(p.get("name", "")) for p in q.get("promotions", []) if p.get("name"))
+        story += [p(f"Subtotal: {money(q.get('subtotal', q['total']))}", ParagraphStyle("d", parent=bold, alignment=TA_RIGHT)),
+                  p(f"Discount: {money(q['discountTotal'])}", ParagraphStyle("d", parent=bold, alignment=TA_RIGHT))]
+        if names:
+            story.append(p(f"Applied offers: {names}", ParagraphStyle("d", parent=bold, alignment=TA_RIGHT)))
+    story.append(Spacer(1, 6 * mm))
     terms = TERMS if terms is None else terms
     story.append(KeepTogether([p("TERMS AND CONDITIONS:", bold), Spacer(1, 2 * mm)] + [p(t) for t in terms] + [
         Spacer(1, 10 * mm), p("RYUJI S. FLORENDO", bold), p(COMPANY), Spacer(1, 10 * mm),

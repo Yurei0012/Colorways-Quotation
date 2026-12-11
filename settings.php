@@ -22,12 +22,12 @@ page_start(['title' => 'Settings', 'page' => 'settings', 'access' => 'settings',
           <form class="setting__form" id="personal-form" novalidate>
             <div class="field">
               <label for="name">Name</label>
-              <input class="input" id="name" name="name" type="text" autocomplete="name" aria-describedby="name-error">
+              <input class="input" id="name" name="name" type="text" maxlength="100" autocomplete="name" aria-describedby="name-error">
               <p class="field__error" id="name-error" hidden></p>
             </div>
             <div class="field">
               <label for="email">Email</label>
-              <input class="input" id="email" name="email" type="email" autocomplete="email" aria-describedby="email-error">
+              <input class="input" id="email" name="email" type="email" maxlength="190" autocomplete="email" aria-describedby="email-error">
               <p class="field__error" id="email-error" hidden></p>
             </div>
             <button class="button" type="submit">Save Changes</button>
@@ -47,7 +47,7 @@ page_start(['title' => 'Settings', 'page' => 'settings', 'access' => 'settings',
             <div class="field">
               <label for="current-password">Current Password</label>
               <div class="input-wrap">
-                <input class="input" id="current-password" name="current-password" type="password" autocomplete="current-password" aria-describedby="current-password-error">
+                <input class="input" id="current-password" name="current-password" type="password" maxlength="128" autocomplete="current-password" aria-describedby="current-password-error">
                 <button class="eye" type="button" data-toggle-password="current-password" aria-label="Show password" aria-pressed="false">
                   <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><line class="slash" x1="4" y1="20" x2="20" y2="4"/></svg>
                 </button>
@@ -57,7 +57,7 @@ page_start(['title' => 'Settings', 'page' => 'settings', 'access' => 'settings',
             <div class="field">
               <label for="new-password">New Password</label>
               <div class="input-wrap">
-                <input class="input" id="new-password" name="new-password" type="password" autocomplete="new-password" aria-describedby="new-password-error">
+                <input class="input" id="new-password" name="new-password" type="password" maxlength="128" autocomplete="new-password" aria-describedby="new-password-error">
                 <button class="eye" type="button" data-toggle-password="new-password" aria-label="Show password" aria-pressed="false">
                   <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><line class="slash" x1="4" y1="20" x2="20" y2="4"/></svg>
                 </button>
@@ -67,7 +67,7 @@ page_start(['title' => 'Settings', 'page' => 'settings', 'access' => 'settings',
             <div class="field">
               <label for="confirm-password">Confirm Password</label>
               <div class="input-wrap">
-                <input class="input" id="confirm-password" name="confirm-password" type="password" autocomplete="new-password" aria-describedby="confirm-password-error">
+                <input class="input" id="confirm-password" name="confirm-password" type="password" maxlength="128" autocomplete="new-password" aria-describedby="confirm-password-error">
                 <button class="eye" type="button" data-toggle-password="confirm-password" aria-label="Show password" aria-pressed="false">
                   <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><line class="slash" x1="4" y1="20" x2="20" y2="4"/></svg>
                 </button>
@@ -78,7 +78,7 @@ page_start(['title' => 'Settings', 'page' => 'settings', 'access' => 'settings',
           </form>
         </section>
 
-        <!-- Database backup (available to signed-in users) -->
+        <!-- Database backup (available to administrators and explicitly authorized employees) -->
         <section class="setting" aria-labelledby="backup-title">
           <div class="setting__head">
             <span class="setting__icon" data-icon="database" data-size="22" aria-hidden="true"></span>
@@ -86,7 +86,7 @@ page_start(['title' => 'Settings', 'page' => 'settings', 'access' => 'settings',
               <h2 id="backup-title">Database backup</h2>
               <p>Save a full SQL backup of all database tables and records to a location you choose. Store the file securely.</p>
             </div>
-            <button class="button setting__action" type="button" id="download-backup">Download</button>
+            <button class="button setting__action" type="button" id="download-backup"><i data-icon="download" data-size="14"></i> Download</button>
           </div>
         </section>
 
@@ -143,6 +143,19 @@ page_start(['title' => 'Settings', 'page' => 'settings', 'access' => 'settings',
             </div>
             <button class="button" type="submit">Save Timeout</button>
           </form>
+        </section>
+
+        <section class="setting" data-admin-only aria-labelledby="login-security-title">
+          <div class="setting__head">
+            <span class="setting__icon" data-icon="shield" data-size="22" aria-hidden="true"></span>
+            <div class="setting__text">
+              <h2 id="login-security-title">Sign-in verification</h2>
+              <p id="login-security-desc">Require all accounts to enter a code sent to their email after their password. Email verification is enabled by default.</p>
+            </div>
+            <button class="switch" type="button" id="login-security-toggle" role="switch" aria-checked="true" aria-labelledby="login-security-title" aria-describedby="login-security-desc">
+              <span class="switch__knob"></span>
+            </button>
+          </div>
         </section>
 
         <!-- Dark mode -->

@@ -2,8 +2,10 @@
 import os, sys, tempfile
 from unittest.mock import patch
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.dirname(__file__))
 from app import create_app
 import security
+from auth_flow import call_with_login
 
 app = create_app({"DB_ENGINE": "sqlite", "SQLITE_PATH": ":memory:", "SECRET_KEY": "test", "MAIL_ENABLED": False,
                   "ADMIN_EMAIL": "imabnome@gmail.com", "ADMIN_PASSWORD": "test-only-admin-password"})
@@ -17,14 +19,13 @@ def check(name, cond, extra=""):
     if not cond: fails.append(name)
 
 def call(method, path, token=None, **kw):
-    h = {"Authorization": f"Bearer {token}"} if token else {}
-    r = getattr(c, method)("/api" + path, headers=h, **kw)
-    return r.status_code, (r.get_json(silent=True) or {})
+    return call_with_login(c, method, path, token, **kw)
 
 # ---- login
 check("wrong password -> 401", call("post", "/auth/login", json={"account": "Admin", "password": "nope"})[0] == 401)
 s, d = call("post", "/auth/login", json={"account": "Admin", "password": "test-only-admin-password"})
-check("admin login", s == 200 and d["user"]["role"] == "admin"); A = d["token"]
+check("admin login", s == 200 and d["user"]["role"] == "admin"
+      and d["user"]["access"]["databaseBackup"]); A = d["token"]
 check("login by email works too", call("post", "/auth/login", json={"account": "imabnome@gmail.com", "password": "test-only-admin-password"})[0] == 200)
 check("no token -> 401", call("get", "/clients")[0] == 401)
 check("garbage token -> 401", call("get", "/clients", "abc")[0] == 401)
@@ -123,10 +124,14 @@ with app.app_context():
 
 # ---- employees (the server makes a temporary password and e-mails it)
 s, d = call("post", "/employees", A, json={"name": "Maria", "email": "bad", "access": {}}); check("bad email rejected", s == 400)
-s, d = call("post", "/employees", A, json={"name": "Maria", "email": "maria@x.com", "access": {"quotation": True, "saved": True}})
+s, d = call("post", "/employees", A, json={"name": "Walker, Jean", "email": "maria@x.com", "access": {"quotation": True, "saved": True}})
+check("employee name accepts comma punctuation", s == 201 and d["employee"]["name"] == "Walker, Jean", d)
 check("create employee without typing a password", s == 201 and d["tempPassword"] and d["emailStatus"] == "console", d); E = d["employee"]["id"]; TEMP = d["tempPassword"]
+invalid_employee_name = call("post", "/employees", A, json={"name": "<><><>", "email": "invalid-name@x.com", "access": {}})
+check("employee name rejects markup symbols",
+      invalid_employee_name[0] == 400 and "letters" in invalid_employee_name[1].get("error", "").lower())
 check("temp password is 10 chars", len(TEMP) == 10)
-check("duplicate email -> 409", call("post", "/employees", A, json={"name": "M2", "email": "MARIA@x.com", "access": {}})[0] == 409)
+check("duplicate email -> 409", call("post", "/employees", A, json={"name": "Second Person", "email": "MARIA@x.com", "access": {}})[0] == 409)
 s, d = call("post", "/employees", A, json={"name": "Nobody", "email": "nobody@x.com", "access": {}})
 NOBODY = d["employee"]["id"]; NTEMP = d["tempPassword"]
 s, d = call("post", "/auth/login", json={"account": "nobody@x.com", "password": NTEMP})
@@ -160,7 +165,7 @@ RESET_PASSWORD = "ResetPassword2@"
 check("admin-triggered reset creates a temporary password", s == 200 and len(RESET_TEMP) == 10 and d["emailStatus"] == "console")
 reset_notifications = call("get", "/notifications", A)[1]["notifications"]
 check("employee password reset creates an administrator notification",
-      any(n["title"] == "Employee password reset: Maria" and "maria@x.com" in n["message"] and not n["read"]
+      any(n["title"] == "Employee password reset: Walker, Jean" and "maria@x.com" in n["message"] and not n["read"]
           for n in reset_notifications))
 check("admin reset invalidates existing employee password", call("post", "/auth/login", json={"account": "maria@x.com", "password": FORCED_PASSWORD})[0] == 401)
 s, d = call("post", "/auth/login", json={"account": "maria@x.com", "password": RESET_TEMP})
@@ -169,7 +174,34 @@ M = d["token"]
 s, d = call("post", "/profile/password", M, json={"current": RESET_TEMP, "password": RESET_PASSWORD})
 check("employee can complete forced password change after reset", s == 200)
 M = d["token"]
-check("grant access", call("put", f"/employees/{E}/access", A, json={"access": {"quotation": True, "saved": True, "clients": True}})[0] == 200)
+settings_access = call("put", f"/employees/{E}/access", A,
+                       json={"access": {"quotation": True, "saved": True, "clients": True, "settings": True}})
+check("grant Settings access without database backup permission",
+      settings_access[0] == 200 and settings_access[1]["employee"]["access"]["settings"]
+      and not settings_access[1]["employee"]["access"]["databaseBackup"])
+invalid_database_access = call("put", f"/employees/{E}/access", A, json={"access": {
+    "quotation": True, "saved": True, "clients": True, "databaseBackup": True,
+}})
+check("database backup permission requires Settings access",
+      invalid_database_access[0] == 200 and not invalid_database_access[1]["employee"]["access"]["databaseBackup"])
+access_notice = next((n for n in call("get", "/notifications", M)[1]["notifications"]
+                      if n["title"] == "Your workspace access was updated"), None)
+check("workspace access update notification reaches the affected employee",
+      access_notice is not None
+      and access_notice["link"] == "quotation.php?highlightType=workspace&highlightId=quotation")
+employee_backup = c.get("/api/backup", headers={"Authorization": f"Bearer {M}"})
+check("Settings access without database backup permission cannot download a backup",
+      employee_backup.status_code == 403)
+database_access = call("put", f"/employees/{E}/access", A, json={"access": {
+    "quotation": True, "saved": True, "clients": True, "settings": True, "databaseBackup": True,
+}})
+check("granting database backup permission keeps Settings access",
+      database_access[0] == 200 and database_access[1]["employee"]["access"]["settings"]
+      and database_access[1]["employee"]["access"]["databaseBackup"])
+employee_backup = c.get("/api/backup", headers={"Authorization": f"Bearer {M}"})
+check("employee can download a database backup after explicit permission",
+      employee_backup.status_code == 200 and employee_backup.mimetype == "application/sql"
+      and employee_backup.headers.get("Content-Disposition", "").endswith(".sql\""))
 check("disabling all employee access invalidates existing sessions",
       call("put", f"/employees/{E}/access", A, json={"access": {}})[0] == 200
       and call("get", "/auth/me", M)[0] == 401)
@@ -180,6 +212,8 @@ check("restoring access does not restore the old session",
 s, d = call("post", "/auth/login", json={"account": "maria@x.com", "password": RESET_PASSWORD})
 check("employee can start a fresh session after access is restored", s == 200)
 M = d["token"]
+check("employee without Settings access cannot download a database backup",
+      c.get("/api/backup", headers={"Authorization": f"Bearer {M}"}).status_code == 403)
 check("remove ALL access locks the live token out", (call("put", f"/employees/{NOBODY}/access", A, json={"access": {}})[0] == 200))
 
 # ---- suppliers / inventory
@@ -205,29 +239,34 @@ item = {"name": "A4 Bondpaper", "brand": "Double A", "sku": "INV-001", "category
         "stock": 24, "threshold": 8, "supplierPrice": 180, "retailMarkup": 10, "wholesaleMarkup": 5, "specialMarkup": 2, "image": ""}
 s, d = call("post", "/inventory", A, json=item); check("add item", s == 201)
 I1 = d["item"]; check("prices computed server-side", I1["retailPrice"] == 198 and I1["wholesalePrice"] == 189 and I1["specialPrice"] == 183.6, I1)
+check("category-based item code", I1["sku"] == "SP-001", I1["sku"])
 check("category already used by an item cannot be duplicated", call("post", "/inventory/categories", A, json={"name": "specialty paper"})[0] == 409)
 check("category in use cannot be deleted", call("delete", f"/inventory/categories/{CATEGORY}", A)[0] == 409)
-check("duplicate SKU -> 409", call("post", "/inventory", A, json={**item, "name": "other"})[0] == 409)
 check("negative stock rejected", call("post", "/inventory", A, json={**item, "sku": "X", "stock": -1})[0] == 400)
 check("fractional stock rejected", call("post", "/inventory", A, json={**item, "sku": "X", "stock": 1.5})[0] == 400)
 check("bad link rejected", call("post", "/inventory", A, json={**item, "sku": "X", "supplierLink": "ftp://a"})[0] == 400)
 s, d = call("post", "/inventory", A, json={**item, "name": "Gel Pen", "sku": "INV-002", "category": "Writing Supplies", "supplierPrice": 72.5, "uom": "box"}); I2 = d["item"]
+check("second category starts its own sequence", I2["sku"] == "WS-001", I2["sku"])
 s, d = call("get", "/inventory", M)
 check("quotation-only user sees catalogue but NOT supplier cost", s == 200 and "supplierPrice" not in d["items"][0] and "supplier" not in d["items"][0])
 s, d = call("get", "/inventory", A); check("admin sees supplier cost", d["items"][0]["supplierPrice"] == 180)
 check("move item", call("post", f"/inventory/{I2['id']}/move", A, json={"neighborId": I1["id"]})[0] == 200)
-check("order swapped", [i["sku"] for i in call("get", "/inventory", A)[1]["items"]] == ["INV-002", "INV-001"])
+check("order swapped", [i["sku"] for i in call("get", "/inventory", A)[1]["items"]] == ["WS-001", "SP-001"])
 check("inventory reorder is logged", any(log["activity"] == "Reordered Inventory" for log in call("get", "/logs", A)[1]["logs"]))
 s, d = call("put", f"/inventory/{I1['id']}", A, json={**item, "stock": 3}); check("edit item", s == 200 and d["item"]["stock"] == 3)
 
 # ---- clients
-cl = {"name": "Sir Brome", "company": "Brome Eatery", "tinNumber": "123-456-789-000", "address": "123 Rizal Ave", "mobile": "0912-345-6789", "landline": "(046) 487-3741", "designation": "Owner", "industry": "Food", "paymentTerms": "COD"}
+cl = {"name": "Walker, Jean", "company": "Brome Eatery", "tinNumber": "123-456-789-000", "address": "123 Rizal Ave", "mobile": "0912-345-6789", "landline": "(046) 487-3741", "designation": "Owner", "industry": "Food", "paymentTerms": "COD"}
 s, d = call("post", "/clients", M, json=cl); check("quotation user can add client", s == 201); C1 = d["client"]
+check("client contact name accepts comma punctuation", C1["name"] == "Walker, Jean")
 check("client has all required fields", all(k in C1 for k in ("companyCode", "company", "tinNumber", "address", "mobile", "landline", "name", "designation", "industry", "paymentTerms", "quotations")) and C1["companyCode"] == "CMP-0001", C1)
+invalid_client_name = call("post", "/clients", M, json={**cl, "name": "<><><>", "company": "Invalid Name Co"})
+check("client contact name rejects markup symbols",
+      invalid_client_name[0] == 400 and "letters" in invalid_client_name[1].get("error", "").lower())
 s, d = call("post", "/clients", M, json={**cl, "name": "Other Person"}); check("same company keeps the same Company ID", d["client"]["companyCode"] == "CMP-0001")
 s, d = call("post", "/clients", M, json={**cl, "name": "New Co person", "company": "Another Co"}); check("new company gets a new ID", d["client"]["companyCode"] == "CMP-0002")
-check("bad TIN rejected", call("post", "/clients", M, json={**cl, "name": "Z1", "company": "Z", "tinNumber": "abc"})[0] == 400)
-check("bad landline rejected", call("post", "/clients", M, json={**cl, "name": "Z2", "company": "Z", "landline": "x"})[0] == 400)
+check("bad TIN rejected", call("post", "/clients", M, json={**cl, "name": "Zed", "company": "Z", "tinNumber": "abc"})[0] == 400)
+check("bad landline rejected", call("post", "/clients", M, json={**cl, "name": "Zoe", "company": "Z", "landline": "x"})[0] == 400)
 check("duplicate client -> 409", call("post", "/clients", M, json=cl)[0] == 409)
 check("bad mobile rejected", call("post", "/clients", M, json={**cl, "name": "Z", "mobile": "abc"})[0] == 400)
 check("mobile is optional", call("post", "/clients", M, json={**cl, "name": "NoPhone", "company": "NoPhone Co", "mobile": ""})[0] == 201)
@@ -237,6 +276,7 @@ q = {"clientId": C1["id"], "wholesale": False, "items": [{"itemId": I1["id"], "n
 s, d = call("post", "/quotations", M, json=q); check("create quotation", s == 201, d)
 Q = d["quotation"]
 check("server uses inventory prices, not client-sent", Q["items"][0]["unitPrice"] == 198 and Q["items"][1]["unitPrice"] == 79.75, Q["items"])
+check("quotation stores the original item code", Q["items"][0]["sku"] == "SP-001", Q["items"][0])
 check("total computed", abs(Q["total"] - (3 * 198 + 2 * 79.75)) < 0.001, Q["total"])
 check("quotation number assigned", Q["quotationNo"].isdigit(), Q["quotationNo"])
 s, d = call("post", "/quotations", M, json=q); check("numbers are unique/sequential", int(d["quotation"]["quotationNo"]) == int(Q["quotationNo"]) + 1)
@@ -248,6 +288,15 @@ s, d = call("put", f"/quotations/{Q['id']}", M, json={**q, "wholesale": True}); 
 check("edit keeps number", d["quotation"]["quotationNo"] == Q["quotationNo"])
 Q = d["quotation"]
 check("new quotations default to Pending", Q["status"] == "Pending" and Q["approval"] == "none")
+s, d = call("put", f"/inventory/{I1['id']}", A, json={**item, "category": "Writing Supplies", "stock": 3})
+check("category change assigns a new code", s == 200 and d["item"]["sku"] == "WS-002", d)
+I1 = d["item"]
+check("item code change is logged",
+      any("Item code: SP-001 → WS-002" in log["detail"] for log in call("get", "/logs", A)[1]["logs"]))
+check("quotation keeps its original item code", call("get", f"/quotations/{Q['id']}", A)[1]["quotation"]["items"][0]["sku"] == "SP-001")
+s, d = call("put", f"/inventory/{I1['id']}", A, json={**item, "stock": 3})
+check("changing back assigns the next category code", s == 200 and d["item"]["sku"] == "SP-002", d)
+I1 = d["item"]
 s, pending_inventory = call("get", "/inventory", A)
 check("saving and editing a Pending quotation does not deduct stock",
       s == 200 and {item["id"]: item["stock"] for item in pending_inventory["items"]} == {I1["id"]: 3, I2["id"]: 24})
@@ -311,7 +360,7 @@ check("sales report counts ordered quotations and items",
       s == 200 and sales["summary"]["orders"] == 1 and sales["summary"]["units"] == 5
       and abs(sales["summary"]["revenue"] - Q["total"]) < 0.001
       and sales["summary"]["thisMonth"]["units"] == 5
-      and {item["sku"] for item in sales["items"]} == {"INV-001", "INV-002"}, sales)
+      and {item["sku"] for item in sales["items"]} == {"SP-001", "WS-001"}, sales)
 check("sales date filter excludes out-of-range quotations",
       call("get", "/sales?from=2099-01-01", A)[1]["summary"]["orders"] == 0)
 check("sales rejects invalid calendar dates", call("get", "/sales?from=2026-02-30", A)[0] == 400)
@@ -335,8 +384,8 @@ check("dashboard inventory summary uses current stock and supplier costs",
 check("dashboard includes all recent logs and ten quotations",
       len(dashboard["logs"]) > 10 and len(dashboard["logs"]) <= 3000 and len(dashboard["quotations"]) <= 10)
 check("dashboard shows employee login and quotation edits",
-      any(row["activity"] == "Login" and row["employee"] == "Maria" for row in dashboard["logs"])
-      and any(row["activity"] == "Quotation Updated" and row["employee"] == "Maria" for row in dashboard["logs"]))
+      any(row["activity"] == "Login" and row["employee"] == "Walker, Jean" for row in dashboard["logs"])
+      and any(row["activity"] == "Quotation Updated" and row["employee"] == "Walker, Jean" for row in dashboard["logs"]))
 check("dashboard includes saved quotation records",
       dashboard["quotations"] and dashboard["quotations"][0]["quotationNo"] in (Q["quotationNo"], Q2["quotationNo"]))
 check("employee cannot access admin dashboard", call("get", "/dashboard", M)[0] == 403)
@@ -413,6 +462,9 @@ check("update preset", call("put", f"/presets/{P['id']}", M, json={"name": "Mont
 # ---- profile / password / footer / logs / backup
 check("profile email clash", call("put", "/profile", M, json={"name": "M", "email": "imabnome@gmail.com"})[0] == 409)
 check("profile update needs a code", call("put", "/profile", M, json={"name": "Maria S", "email": "maria.s@x.com"})[0] == 400)
+invalid_profile_name = call("put", "/profile", M, json={"name": "<><><>", "email": "maria@x.com"})
+check("profile name rejects markup symbols",
+      invalid_profile_name[0] == 400 and "letters" in invalid_profile_name[1].get("error", "").lower())
 
 with patch("routes.auth.send_mail", return_value="sent"):
     profile_send_status = call("post", "/profile/send-code", M)[0]
@@ -535,12 +587,55 @@ s, d = call("delete", "/archive?type=inventory", A); check("empty archive by typ
 s, d = call("delete", "/archive", A); check("empty whole archive", d["deleted"] == 1 and call("get", "/archive", A)[1]["entries"] == [])
 
 # ---- archive conflicts
-call("post", "/inventory", A, json={**item, "sku": "DUP-1", "name": "dup"})
-iid = [i for i in call("get", "/inventory", A)[1]["items"] if i["sku"] == "DUP-1"][0]["id"]
-call("delete", f"/inventory/{iid}", A)
-call("post", "/inventory", A, json={**item, "sku": "DUP-1", "name": "dup again"})
+call("post", "/inventory", A, json={**item, "name": "never reuse"})
+retired = [i for i in call("get", "/inventory", A)[1]["items"] if i["name"] == "never reuse"][0]
+retired_code = retired["sku"]
+call("delete", f"/inventory/{retired['id']}", A)
+call("post", "/inventory", A, json={**item, "name": "after retired"})
+replacement = [i for i in call("get", "/inventory", A)[1]["items"] if i["name"] == "after retired"][0]
+check("retired item codes are never reused", replacement["sku"] != retired_code, (retired_code, replacement["sku"]))
+with app.app_context():
+    from db import get_db
+    db = get_db()
+    db.run("DELETE FROM item_code_registry WHERE code = %s", (retired_code,))
+    db.run("UPDATE inventory_items SET sku = %s WHERE id = %s", (retired_code, replacement["id"]))
+    db.commit()
 s, r = call("post", f"/archive/{call('get', '/archive', A)[1]['entries'][0]['id']}/restore", A)
 check("restore refused when SKU is now used", s == 409, r)
+
+# ---- transactional bulk operations
+for name, sku in (("Bulk One", "BULK-1"), ("Bulk Two", "BULK-2")):
+    call("post", "/inventory", A, json={**item, "name": name, "sku": sku})
+bulk_ids = [x["id"] for x in call("get", "/inventory", A)[1]["items"]
+            if x["name"] in ("Bulk One", "Bulk Two")]
+bulk_status, bulk_result = call("post", "/bulk", A, json={
+    "operation": "inventory_delete", "ids": bulk_ids,
+})
+check("bulk inventory delete processes every selected record",
+      bulk_status == 200 and bulk_result["processed"] == 2, bulk_result)
+check("bulk inventory delete removes selected records",
+      all(x["name"] not in ("Bulk One", "Bulk Two") for x in call("get", "/inventory", A)[1]["items"]))
+
+call("post", "/inventory", A, json={**item, "name": "Bulk Restore", "sku": "BULK-R"})
+restore_id = [x["id"] for x in call("get", "/inventory", A)[1]["items"] if x["name"] == "Bulk Restore"][0]
+call("delete", f"/inventory/{restore_id}", A)
+call("post", "/inventory", A, json={**item, "name": "Bulk Conflict", "sku": "BULK-C"})
+conflict_id = [x["id"] for x in call("get", "/inventory", A)[1]["items"] if x["name"] == "Bulk Conflict"][0]
+call("delete", f"/inventory/{conflict_id}", A)
+archive_entries = call("get", "/archive", A)[1]["entries"]
+restore_entry = next(x["id"] for x in archive_entries if x["title"] == "Bulk Restore")
+conflict_entry = next(x for x in archive_entries if x["title"] == "Bulk Conflict")
+call("post", "/inventory", A, json={**item, "name": "Bulk Conflict Current", "sku": "BULK-CURRENT"})
+current_id = [x["id"] for x in call("get", "/inventory", A)[1]["items"] if x["name"] == "Bulk Conflict Current"][0]
+with app.app_context():
+    get_db().run("UPDATE inventory_items SET sku = %s WHERE id = %s", (conflict_entry["subtitle"], current_id))
+    get_db().commit()
+rollback_status, rollback_result = call("post", "/bulk", A, json={
+    "operation": "archive_restore", "ids": [restore_entry, conflict_entry["id"]],
+})
+check("bulk restore conflict rolls back all selected restores",
+      rollback_status == 409 and "Bulk Restore" not in
+      [x["name"] for x in call("get", "/inventory", A)[1]["items"]], rollback_result)
 
 # ---- forgot password
 s, d = call("post", "/auth/forgot/send-code", json={"email": "ghost@x.com"}); check("forgot: unknown email gives same answer", s == 200)
@@ -596,6 +691,15 @@ finally:
 
 # ---- misc
 check("CORS header for Live Server origin", c.options("/api/clients", headers={"Origin": "http://127.0.0.1:5500", "Access-Control-Request-Method": "GET"}).headers.get("Access-Control-Allow-Origin") == "http://127.0.0.1:5500")
+idempotency_preflight = c.options("/api/quotations", headers={
+    "Origin": "http://localhost",
+    "Access-Control-Request-Method": "POST",
+    "Access-Control-Request-Headers": "authorization,content-type,x-idempotency-key",
+})
+check("CORS allows idempotent quotation creation",
+      idempotency_preflight.status_code == 204
+      and idempotency_preflight.headers.get("Access-Control-Allow-Origin") == "http://localhost"
+      and "x-idempotency-key" in idempotency_preflight.headers.get("Access-Control-Allow-Headers", "").lower())
 check("CORS refused for unknown origin", c.get("/api/health", headers={"Origin": "http://evil.com"}).headers.get("Access-Control-Allow-Origin") is None)
 check("Flask serves no files (API only)", c.get("/backend/app.py").status_code == 404 and c.get("/css/app.css").status_code == 404)
 check("unknown api route -> JSON 404", c.get("/api/zzz").get_json()["error"])

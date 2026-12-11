@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS users (
   access_saved TINYINT NOT NULL DEFAULT 0,
   access_clients TINYINT NOT NULL DEFAULT 0,
   access_settings TINYINT NOT NULL DEFAULT 0,
+  access_database_backup TINYINT NOT NULL DEFAULT 0,
   created_at DATETIME NOT NULL,
   updated_at DATETIME NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -57,6 +58,7 @@ CREATE TABLE IF NOT EXISTS inventory_items (
   notes TEXT NULL,
   image LONGTEXT NULL,
   sort_order INT NOT NULL DEFAULT 0,
+  version INT NOT NULL DEFAULT 0,
   created_at DATETIME NOT NULL,
   updated_at DATETIME NOT NULL,
   FOREIGN KEY (supplier_id) REFERENCES suppliers(id)
@@ -104,7 +106,11 @@ CREATE TABLE IF NOT EXISTS quotations (
   approval_at DATETIME NULL,
   approval_requested_by_id INT NULL,
   sent_to VARCHAR(190) NOT NULL DEFAULT '',
-  sent_at DATETIME NULL
+  sent_at DATETIME NULL,
+  version INT NOT NULL DEFAULT 0,
+  subtotal DECIMAL(14,2) NOT NULL DEFAULT 0,
+  discount_total DECIMAL(14,2) NOT NULL DEFAULT 0,
+  promotion_snapshot LONGTEXT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS quotation_items (
@@ -119,7 +125,47 @@ CREATE TABLE IF NOT EXISTS quotation_items (
   qty INT NOT NULL DEFAULT 1,
   unit_price DECIMAL(12,2) NOT NULL DEFAULT 0,
   amount DECIMAL(14,2) NOT NULL DEFAULT 0,
+  sku VARCHAR(60) NOT NULL DEFAULT '',
   FOREIGN KEY (quotation_id) REFERENCES quotations(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS item_code_sequences (
+  category_key VARCHAR(160) NOT NULL PRIMARY KEY,
+  code_prefix VARCHAR(20) NOT NULL,
+  next_number INT NOT NULL DEFAULT 0,
+  updated_at DATETIME NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS item_code_registry (
+  code VARCHAR(60) NOT NULL PRIMARY KEY,
+  category_key VARCHAR(160) NOT NULL,
+  assigned_at DATETIME NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS promotions (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(120) NOT NULL,
+  kind VARCHAR(20) NOT NULL,
+  discount_type VARCHAR(20) NOT NULL,
+  discount_value DECIMAL(12,2) NOT NULL DEFAULT 0,
+  trigger_type VARCHAR(20) NOT NULL DEFAULT 'manual',
+  trigger_value LONGTEXT NULL,
+  start_date DATE NULL,
+  end_date DATE NULL,
+  active TINYINT NOT NULL DEFAULT 1,
+  stackable TINYINT NOT NULL DEFAULT 0,
+  is_template TINYINT NOT NULL DEFAULT 0,
+  created_by_id INT NULL,
+  created_at DATETIME NOT NULL,
+  updated_at DATETIME NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS promotion_items (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  promotion_id INT NOT NULL,
+  item_id INT NOT NULL,
+  quantity INT NOT NULL DEFAULT 1,
+  FOREIGN KEY (promotion_id) REFERENCES promotions(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS presets (
@@ -138,7 +184,26 @@ CREATE TABLE IF NOT EXISTS activity_logs (
   activity VARCHAR(120) NOT NULL,
   module VARCHAR(60) NOT NULL,
   category VARCHAR(40) NOT NULL DEFAULT 'Other',
-  detail TEXT NULL
+  detail TEXT NULL,
+  affected_type VARCHAR(30) NOT NULL DEFAULT '',
+  affected_id VARCHAR(64) NOT NULL DEFAULT '',
+  previous_values LONGTEXT NULL,
+  updated_values LONGTEXT NULL,
+  outcome VARCHAR(20) NOT NULL DEFAULT 'success',
+  request_id VARCHAR(64) NOT NULL DEFAULT ''
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS idempotency_records (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NOT NULL,
+  idempotency_key VARCHAR(128) NOT NULL,
+  method VARCHAR(10) NOT NULL,
+  path VARCHAR(255) NOT NULL,
+  request_hash VARCHAR(64) NOT NULL,
+  response_status INT NOT NULL DEFAULT 0,
+  response_body LONGTEXT NULL,
+  created_at DATETIME NOT NULL,
+  UNIQUE (user_id, idempotency_key)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS notifications (
@@ -166,6 +231,15 @@ CREATE TABLE IF NOT EXISTS profile_codes (
   attempts INT NOT NULL DEFAULT 0,
   used TINYINT NOT NULL DEFAULT 0,
   created_at DATETIME NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS trusted_devices (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NOT NULL,
+  token_hash VARCHAR(64) NOT NULL UNIQUE,
+  expires_at DATETIME NOT NULL,
+  created_at DATETIME NOT NULL,
+  last_used_at DATETIME NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS password_resets (
@@ -197,6 +271,8 @@ CREATE TABLE IF NOT EXISTS archive (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE INDEX idx_inventory_sku ON inventory_items (sku);
+CREATE UNIQUE INDEX idx_inventory_sku_unique ON inventory_items (sku);
+CREATE UNIQUE INDEX idx_item_code_prefix ON item_code_sequences (code_prefix);
 
 CREATE INDEX idx_quotations_client ON quotations (client_id);
 
@@ -209,3 +285,5 @@ CREATE INDEX idx_archive_type ON archive (entity_type);
 CREATE INDEX idx_notifications_user ON notifications (user_id, read_at);
 
 CREATE INDEX idx_revoked_tokens_expiry ON revoked_tokens (expires_at);
+
+CREATE INDEX idx_trusted_devices_user ON trusted_devices (user_id, expires_at);

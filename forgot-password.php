@@ -9,7 +9,7 @@ public_start(['title' => 'Forgot password', 'bodyclass' => 'page-forgot', 'js' =
     </a>
 
     <section class="card">
-      <a class="back" href="login.php" aria-label="Back to sign in">
+      <a class="back" href="login.php" aria-label="Back to sign in" title="Back to sign in">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
       </a>
 
@@ -22,7 +22,7 @@ public_start(['title' => 'Forgot password', 'bodyclass' => 'page-forgot', 'js' =
 
         <div class="field">
           <label for="email">Work email</label>
-          <input class="input" id="email" name="email" type="email" placeholder="you@company.com" autocomplete="email" aria-describedby="email-error">
+          <input class="input" id="email" name="email" type="email" maxlength="190" placeholder="you@company.com" autocomplete="email" aria-describedby="email-error">
           <p class="field__error" id="email-error" hidden></p>
         </div>
 
@@ -40,7 +40,7 @@ public_start(['title' => 'Forgot password', 'bodyclass' => 'page-forgot', 'js' =
         <div class="field">
           <label for="new-password">New Password</label>
           <div class="input-wrap">
-            <input class="input" id="new-password" name="new-password" type="password" autocomplete="new-password" aria-describedby="new-password-error">
+            <input class="input" id="new-password" name="new-password" type="password" maxlength="128" autocomplete="new-password" aria-describedby="new-password-error">
             <button class="eye" type="button" data-toggle-password="new-password" aria-label="Show password" aria-pressed="false">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><line class="slash" x1="4" y1="20" x2="20" y2="4"/></svg>
             </button>
@@ -51,7 +51,7 @@ public_start(['title' => 'Forgot password', 'bodyclass' => 'page-forgot', 'js' =
         <div class="field">
           <label for="confirm-password">Confirm Password</label>
           <div class="input-wrap">
-            <input class="input" id="confirm-password" name="confirm-password" type="password" autocomplete="new-password" aria-describedby="confirm-password-error">
+            <input class="input" id="confirm-password" name="confirm-password" type="password" maxlength="128" autocomplete="new-password" aria-describedby="confirm-password-error">
             <button class="eye" type="button" data-toggle-password="confirm-password" aria-label="Show password" aria-pressed="false">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><line class="slash" x1="4" y1="20" x2="20" y2="4"/></svg>
             </button>

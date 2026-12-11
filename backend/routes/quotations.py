@@ -8,8 +8,8 @@ from flask import Blueprint, Response, current_app, jsonify
 from db import IntegrityError, get_db, insert_row, iso, now_str, num
 from pdfgen import build_pdf
 from routes import archive
-from security import (EMAIL_RE, STATUSES, MailError, actor_name, body, current_user, fail, has_access, log, notify, require, s,
-                      send_mail, to_int, to_money, valid_id)
+from security import (EMAIL_RE, STATUSES, MailError, actor_name, begin_idempotency, body, current_user, fail, has_access,
+                      log, notify, require, s, send_mail, to_int, to_money, valid_id)
 
 bp = Blueprint("quotations", __name__, url_prefix="/api")
 
@@ -20,16 +20,22 @@ def long_date(value):
 
 
 def serialize(r, items):
+    try:
+        promotions = json.loads(r["promotion_snapshot"] or "[]")
+    except (TypeError, ValueError):
+        promotions = []
     return {
         "id": str(r["id"]), "quotationNo": r["quotation_no"], "clientId": str(r["client_id"]) if r["client_id"] else "",
         "client": r["client"], "company": r["company"], "contact": r["contact"], "address": r["address"] or "—",
         "mobile": r["mobile"], "designation": r["designation"], "payment": r["payment"], "wholesale": bool(r["wholesale"]),
-        "total": num(r["total"]), "status": r["status"], "date": long_date(r["quote_date"]),
+        "total": num(r["total"]), "subtotal": num(r["subtotal"]), "discountTotal": num(r["discount_total"]),
+        "promotions": promotions, "status": r["status"], "version": int(r["version"]),
+        "date": long_date(r["quote_date"]),
         "validUntil": long_date(r["valid_until"]), "savedDate": iso(r["saved_at"]), "createdAt": iso(r["saved_at"]),
         "createdBy": r["created_by"], "createdById": str(r["created_by_id"] or ""), "revisionRequest": r["revision_request"] or "",
         "approval": r["approval_status"], "approvalBy": r["approval_by"], "approvalAt": iso(r["approval_at"]),
         "sentTo": r["sent_to"], "sentAt": iso(r["sent_at"]),
-        "items": [{"itemId": str(i["item_id"]) if i["item_id"] else "", "name": i["name"], "brand": i["brand"], "uom": i["uom"],
+        "items": [{"itemId": str(i["item_id"]) if i["item_id"] else "", "sku": i["sku"] or "", "name": i["name"], "brand": i["brand"], "uom": i["uom"],
                    "description": i["description"], "qty": int(i["qty"]), "unitPrice": num(i["unit_price"]),
                    "amount": num(i["amount"])} for i in items],
     }
@@ -45,7 +51,11 @@ def load_all(db, where="", params=()):
 
 def items_text(items):
     """The proposal as readable lines for the activity log and e-mails."""
-    return "\n".join(f"• {i['qty']} {i['uom'] or 'pc'} × {i['name']} @ ₱{i['unitPrice']:,.2f} = ₱{i['amount']:,.2f}" for i in items) or "• (no items)"
+    return "\n".join(
+        f"• {i['qty']} {i['uom'] or 'pc'} × {i['name']}"
+        f"{' [' + i['sku'] + ']' if i.get('sku') else ''} @ ₱{i['unitPrice']:,.2f} = ₱{i['amount']:,.2f}"
+        for i in items
+    ) or "• (no items)"
 
 
 def summary(q):
@@ -93,26 +103,31 @@ def _lines(db, data, previous=None, allow_out_of_stock_ids=()):
             fail("An item in the quotation is invalid.")
         qty = to_int(line.get("qty"), "Quantity", 1, 1_000_000)
         sent = to_money(line.get("unitPrice"), "Unit price")
-        stock = db.one("SELECT * FROM inventory_items WHERE id = %s", (line.get("itemId"),)) if str(line.get("itemId") or "").isdigit() else None
+        item_id = str(line.get("itemId") or "")
+        prior = previous.get(item_id, {})
+        stock = db.one("SELECT * FROM inventory_items WHERE id = %s", (line.get("itemId"),)) if item_id.isdigit() else None
         if stock and int(stock["stock"]) <= 0 and str(stock["id"]) not in allowed_out_of_stock:
             fail(f"{stock['name']} is out of stock and cannot be quoted.", 409)
         price = sent
         if stock:
             live = Decimal(str(stock["wholesale_price"] if wholesale else stock["retail_price"]))
             # Keep an old saved price while editing; otherwise the inventory price is the truth.
-            price = sent if previous.get(str(stock["id"])) == sent else live
-        out.append({"item_id": stock["id"] if stock else None, "name": s(line, "name", 200, False) or (stock["name"] if stock else "Item"),
+            price = sent if prior.get("price") == sent else live
+        out.append({"item_id": stock["id"] if stock else (int(item_id) if prior else None),
+                    "sku": prior.get("sku") or (stock["sku"] if stock else s(line, "sku", 60)),
+                    "name": s(line, "name", 200, False) or (stock["name"] if stock else "Item"),
                     "brand": s(line, "brand", 120), "uom": s(line, "uom", 30), "description": s(line, "description", 255),
-                    "qty": qty, "price": price, "amount": price * qty, "line_no": n})
+                    "qty": qty, "price": price, "amount": price * qty, "line_no": n,
+                    "category": stock["category"] if stock else ""})
     return out
 
 
 def _save_items(db, qid, lines):
     db.run("DELETE FROM quotation_items WHERE quotation_id = %s", (qid,))
     for ln in lines:
-        db.run("INSERT INTO quotation_items (quotation_id, line_no, item_id, name, brand, uom, description, qty, unit_price, amount) "
-               "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-               (qid, ln["line_no"], ln["item_id"], ln["name"], ln["brand"], ln["uom"], ln["description"], ln["qty"],
+        db.run("INSERT INTO quotation_items (quotation_id, line_no, item_id, sku, name, brand, uom, description, qty, unit_price, amount) "
+               "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+               (qid, ln["line_no"], ln["item_id"], ln["sku"], ln["name"], ln["brand"], ln["uom"], ln["description"], ln["qty"],
                 str(ln["price"]), str(ln["amount"])))
 
 
@@ -148,9 +163,16 @@ def _pdf_for(db, q):
 @require("quotation")
 def create():
     db, data = get_db(), body()
+    replay = begin_idempotency(db, data)
+    if replay:
+        return jsonify(replay["body"]), replay["status"]
     client = _header(db, data)
     lines = _lines(db, data)
-    total = sum((l["amount"] for l in lines), Decimal(0))
+    subtotal = sum((l["amount"] for l in lines), Decimal(0))
+    from routes.promotions import calculate
+    promotion_result = calculate(db, data.get("promotionIds"), lines, subtotal,
+                                 allow_multiple=current_user()["role"] == "admin")
+    total = Decimal(str(promotion_result["total"]))
     today = datetime.now(timezone.utc).date()
     me = current_user()
     for attempt in range(5):
@@ -158,11 +180,13 @@ def create():
         try:
             qid = db.run(
                 "INSERT INTO quotations (quotation_no, client_id, client, company, contact, address, mobile, designation, payment, "
-                "wholesale, total, status, quote_date, valid_until, saved_at, updated_at, created_by, created_by_id) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                "wholesale, total, subtotal, discount_total, promotion_snapshot, status, quote_date, valid_until, "
+                "saved_at, updated_at, created_by, created_by_id) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                 (number, client["id"], client["name"], client["company"],
                  " · ".join(x for x in (client["name"], client["designation"]) if x), client["address"], client["mobile"],
                  client["designation"], client["payment_terms"] or "As agreed", int(bool(data.get("wholesale"))), str(total),
+                 str(subtotal), str(promotion_result["discount"]), json.dumps(promotion_result["applications"]),
                  "Pending", str(today), str(today + timedelta(days=30)), now_str(), now_str(), actor_name(me), me["id"]))
             break
         except IntegrityError:
@@ -170,9 +194,10 @@ def create():
                 raise
     _save_items(db, qid, lines)
     q = load_all(db, "WHERE id = %s", (qid,))[0]
-    log("Quotation Created", "Quotations", f"Created by {actor_name(me)} on {q['date']}.\n" + summary(q))
+    log("Quotation Created", "Quotations", f"Created by {actor_name(me)} on {q['date']}.\n" + summary(q),
+        affected_type="quotation", affected_id=qid, updated=q)
     notify("quotation", f"New quotation QT-{number}", f"{actor_name(me)} made a quotation for {client['company']} · ₱{q['total']:,.2f}.",
-           "savedquotations.php")
+           "savedquotations.php", target_type="quotation", target_id=qid)
     return jsonify(quotation=q), 201
 
 
@@ -184,15 +209,25 @@ def update(qid):
     if not row:
         fail("This saved quotation no longer exists.", 404)
     before = load_all(db, "WHERE id = %s", (qid,))[0]
+    expected_version = data.get("version")
+    if expected_version is not None:
+        if type(expected_version) is not int or expected_version < 0:
+            fail("The quotation version is invalid.", 400)
+        if expected_version != int(row["version"]):
+            fail("This quotation changed elsewhere. Refresh it and try again.", 409)
     client = _header(db, data)
-    prev = {str(i["item_id"]): Decimal(str(i["unit_price"])) for i in
-            db.all("SELECT item_id, unit_price FROM quotation_items WHERE quotation_id = %s", (qid,)) if i["item_id"]}
+    prev = {str(i["item_id"]): {"price": Decimal(str(i["unit_price"])), "sku": i["sku"] or ""} for i in
+            db.all("SELECT item_id, unit_price, sku FROM quotation_items WHERE quotation_id = %s", (qid,)) if i["item_id"]}
     ordered_item_ids = {
         str(i["item_id"]) for i in db.all(
             "SELECT DISTINCT item_id FROM quotation_items WHERE quotation_id = %s AND item_id IS NOT NULL", (qid,))
     } if row["status"] == "Ordered" else set()
     lines = _lines(db, data, prev, ordered_item_ids)
-    total = sum((l["amount"] for l in lines), Decimal(0))
+    subtotal = sum((l["amount"] for l in lines), Decimal(0))
+    from routes.promotions import calculate
+    promotion_result = calculate(db, data.get("promotionIds"), lines, subtotal,
+                                 allow_multiple=current_user()["role"] == "admin")
+    total = Decimal(str(promotion_result["total"]))
     if row["status"] == "Ordered":
         if _inventory_quantities(db, qid) != _line_inventory_quantities(lines):
             fail("Change this quotation from Ordered before changing its inventory items or quantities.", 409)
@@ -201,18 +236,36 @@ def update(qid):
                                  and same(client["designation"], row["designation"])) else \
         " · ".join(x for x in (client["name"], client["designation"]) if x)
     # Any change means the earlier approval no longer applies.
-    db.run("UPDATE quotations SET client_id=%s, client=%s, company=%s, contact=%s, address=%s, mobile=%s, designation=%s, "
-           "payment=%s, wholesale=%s, total=%s, approval_status=%s, approval_by=%s, approval_at=%s, "
-           "approval_requested_by_id=%s, updated_at=%s WHERE id=%s",
-           (client["id"], client["name"], client["company"], contact, client["address"], client["mobile"], client["designation"],
-            client["payment_terms"] or "As agreed", int(bool(data.get("wholesale"))), str(total), "none", "", None, None,
-            now_str(), qid))
+    params = (client["id"], client["name"], client["company"], contact, client["address"], client["mobile"],
+              client["designation"], client["payment_terms"] or "As agreed", int(bool(data.get("wholesale"))),
+              str(total), str(subtotal), str(promotion_result["discount"]),
+              json.dumps(promotion_result["applications"]), "none", "", None, None, now_str())
+    where = "id=%s"
+    if expected_version is not None:
+        where += " AND version=%s"
+        params += (qid, expected_version)
+    else:
+        params += (qid,)
+    changed = db.run(
+        "UPDATE quotations SET client_id=%s, client=%s, company=%s, contact=%s, address=%s, mobile=%s, designation=%s, "
+        "payment=%s, wholesale=%s, total=%s, subtotal=%s, discount_total=%s, promotion_snapshot=%s, "
+        "approval_status=%s, approval_by=%s, approval_at=%s, "
+        "approval_requested_by_id=%s, updated_at=%s, version=version + 1 "
+        f"WHERE {where}",
+        params,
+    )
+    if changed != 1:
+        fail("This quotation changed elsewhere. Refresh it and try again.", 409)
     _save_items(db, qid, lines)
     q = load_all(db, "WHERE id = %s", (qid,))[0]
     log("Quotation Updated", "Quotations",
         f"Edited by {actor_name()}.\nBEFORE: ₱{before['total']:,.2f}\n{items_text(before['items'])}\nAFTER:\n" + summary(q)
-        + ("\nThe earlier approval was cleared." if before["approval"] != "none" else ""))
-    notify("quotation", f"Quotation QT-{q['quotationNo']} edited", f"{actor_name()} edited it. New total ₱{q['total']:,.2f}.", "savedquotations.php")
+        + ("\nThe earlier approval was cleared." if before["approval"] != "none" else ""),
+        affected_type="quotation", affected_id=qid,
+        previous={"total": before["total"], "items": before["items"]},
+        updated={"total": q["total"], "items": q["items"]})
+    notify("quotation", f"Quotation QT-{q['quotationNo']} edited", f"{actor_name()} edited it. New total ₱{q['total']:,.2f}.",
+           "savedquotations.php", target_type="quotation", target_id=qid)
     return jsonify(quotation=q)
 
 
@@ -246,7 +299,8 @@ def _change_status(db, row, status):
     if previous == status:
         return
     changed = db.run(
-        "UPDATE quotations SET status = %s, updated_at = %s WHERE id = %s AND status = %s",
+        "UPDATE quotations SET status = %s, updated_at = %s, version = version + 1 "
+        "WHERE id = %s AND status = %s",
         (status, now_str(), row["id"], previous),
     )
     if not changed:
@@ -288,9 +342,12 @@ def set_status(qid):
     if row["status"] == "Ordered" and status != "Ordered" and data.get("confirmed") is not True:
         fail("Confirm the status change before changing this ordered quotation.", 409)
     _change_status(db, row, status)
-    log("Updated Quotation Status", "Quotations", f"QT-{row['quotation_no']} ({row['company']}): {row['status']} → {status}.")
+    log("Updated Quotation Status", "Quotations",
+        f"QT-{row['quotation_no']} ({row['company']}): {row['status']} → {status}.",
+        affected_type="quotation", affected_id=row["id"],
+        previous={"status": row["status"]}, updated={"status": status})
     notify("quotation", f"QT-{row['quotation_no']} status updated", f"{actor_name()} changed its status to {status}.",
-           "savedquotations.php")
+           "savedquotations.php", target_type="quotation", target_id=row["id"])
     return jsonify(ok=True, status=status)
 
 
@@ -311,7 +368,8 @@ def request_approval(qid):
     q = load_all(db, "WHERE id = %s", (row["id"],))[0]
     log("Requested Approval", "Quotations", f"{actor_name()} asked for approval to send.\n" + summary(q))
     notify("approval", f"Approval requested for QT-{row['quotation_no']}",
-           f"{actor_name()} wants to send it to {row['company']} (₱{q['total']:,.2f}).", "savedquotations.php")
+           f"{actor_name()} wants to send it to {row['company']} (₱{q['total']:,.2f}).", "savedquotations.php",
+           target_type="quotation", target_id=row["id"])
     return jsonify(quotation=q)
 
 
@@ -335,7 +393,8 @@ def decide(qid):
     if requester_id is not None:
         notify("approval", f"QT-{row['quotation_no']} {new}",
                f"Your request was {new} by {actor_name()}." + (f" Note: {note}" if note else ""),
-               "savedquotations.php", user_id=requester_id)
+               "savedquotations.php", user_id=requester_id,
+               target_type="quotation", target_id=row["id"])
     return jsonify(quotation=q)
 
 
@@ -370,7 +429,8 @@ def send(qid):
         + (f"Message: {note}\n" if note else "") + f"Attachment: Quotation-QT-{q['quotationNo']}.pdf\nProposals sent:\n{items_text(q['items'])}\nTotal: ₱{q['total']:,.2f}"
         + (f"\nApproved by {row['approval_by']}" if me["role"] != "admin" else "\nSent directly by the administrator."))
     if me["role"] != "admin":
-        notify("sent", f"QT-{q['quotationNo']} was e-mailed", f"{actor_name()} sent it to {to}.", "savedquotations.php")
+        notify("sent", f"QT-{q['quotationNo']} was e-mailed", f"{actor_name()} sent it to {to}.", "savedquotations.php",
+               target_type="quotation", target_id=row["id"])
     return jsonify(quotation=load_all(db, "WHERE id = %s", (row["id"],))[0])
 
 
@@ -421,12 +481,18 @@ def download_draft():
     lines = _lines(db, data, allow_out_of_stock_ids=ordered_item_ids)
     if ordered_item_ids and _inventory_quantities(db, ordered["id"]) != _line_inventory_quantities(lines):
         fail("An Ordered quotation's inventory items and quantities cannot be changed.", 409)
+    subtotal = sum((line["amount"] for line in lines), Decimal(0))
+    from routes.promotions import calculate
+    promotion_result = calculate(db, data.get("promotionIds"), lines, subtotal,
+                                 allow_multiple=current_user()["role"] == "admin")
     today = datetime.now(timezone.utc).date()
     q = {"quotationNo": ordered["quotation_no"] if ordered_item_ids else
          data.get("quotationNo") if str(data.get("quotationNo") or "").isdigit() else "DRAFT", "client": client["name"],
          "company": client["company"], "address": client["address"], "mobile": client["mobile"], "designation": client["designation"],
          "clientId": str(client["id"]), "date": long_date(today), "validUntil": long_date(today + timedelta(days=30)),
-         "total": float(sum((l["amount"] for l in lines), Decimal(0))), "items": _to_view(lines)}
+         "total": promotion_result["total"], "items": _to_view(lines),
+         "subtotal": promotion_result["subtotal"], "discountTotal": promotion_result["discount"],
+         "promotions": promotion_result["applications"]}
     return _pdf_response(_pdf_for(db, q), q["quotationNo"])
 
 
@@ -437,10 +503,11 @@ def delete(qid):
     row = _existing(db, qid)
     q = load_all(db, "WHERE id = %s", (row["id"],))[0]
     payload = {"quotation": row, "items": db.all("SELECT * FROM quotation_items WHERE quotation_id = %s ORDER BY line_no", (row["id"],))}
-    archive.add("quotation", row["id"], f"QT-{row['quotation_no']}", f"{row['company']} · ₱{num(row['total']):,.2f}", payload)
+    archive_id = archive.add("quotation", row["id"], f"QT-{row['quotation_no']}", f"{row['company']} · ₱{num(row['total']):,.2f}", payload)
     db.run("DELETE FROM quotations WHERE id = %s", (row["id"],))   # items go with it (ON DELETE CASCADE)
     log("Deleted Saved Quotation", "Quotations", f"{actor_name()} moved a quotation to the Archive.\n" + summary(q))
-    notify("quotation", f"Quotation QT-{row['quotation_no']} deleted", f"{actor_name()} deleted it (it is in the Archive).", "archive.php")
+    notify("quotation", f"Quotation QT-{row['quotation_no']} deleted", f"{actor_name()} deleted it (it is in the Archive).", "archive.php",
+           target_type="archive", target_id=archive_id)
     return jsonify(ok=True)
 
 
@@ -457,8 +524,8 @@ def restore(db, p):
                                               "sent_to", "sent_at"])
     for it in items:
         it = {**it, "quotation_id": new_id, "line_no": it.get("line_no", it.get("position", 0))}
-        insert_row(db, "quotation_items", it, ["quotation_id", "line_no", "item_id", "name", "brand", "uom", "description", "qty",
-                                               "unit_price", "amount"])
+        insert_row(db, "quotation_items", it, ["quotation_id", "line_no", "item_id", "sku", "name", "brand", "uom",
+                                               "description", "qty", "unit_price", "amount"])
 
 
 # ---------------------------------------------------------------- presets (saved item selections)
@@ -489,7 +556,8 @@ def create_preset():
     new_id = db.run("INSERT INTO presets (name, items, created_by, created_at) VALUES (%s, %s, %s, %s)",
                     (name, _preset_items(data), actor_name(), now_str()))
     log("Saved Preset", "Quotations", f"Saved the preset “{name}”.")
-    notify("quotation", f"Preset saved: {name}", f"{actor_name()} saved a quotation preset.", "quotation.php")
+    notify("quotation", f"Preset saved: {name}", f"{actor_name()} saved a quotation preset.", "quotation.php",
+           target_type="preset", target_id=new_id)
     return jsonify(preset=_preset(db.one("SELECT * FROM presets WHERE id = %s", (new_id,)))), 201
 
 
@@ -502,7 +570,8 @@ def update_preset(pid):
     name = s(data, "name", 80, True, "a preset name")
     db.run("UPDATE presets SET name = %s, items = %s WHERE id = %s", (name, _preset_items(data), pid))
     log("Edited Preset", "Quotations", f"Updated the preset “{name}”.")
-    notify("quotation", f"Preset updated: {name}", f"{actor_name()} updated a quotation preset.", "quotation.php")
+    notify("quotation", f"Preset updated: {name}", f"{actor_name()} updated a quotation preset.", "quotation.php",
+           target_type="preset", target_id=pid)
     return jsonify(preset=_preset(db.one("SELECT * FROM presets WHERE id = %s", (pid,))))
 
 
@@ -513,10 +582,11 @@ def delete_preset(pid):
     row = db.one("SELECT * FROM presets WHERE id = %s", (pid,))
     if not row:
         fail("That preset no longer exists.", 404)
-    archive.add("preset", pid, row["name"], f"{len(json.loads(row['items']))} products", row)
+    archive_id = archive.add("preset", pid, row["name"], f"{len(json.loads(row['items']))} products", row)
     db.run("DELETE FROM presets WHERE id = %s", (pid,))
     log("Deleted Preset", "Quotations", f"Moved the preset “{row['name']}” to the Archive.")
-    notify("quotation", f"Preset archived: {row['name']}", f"{actor_name()} moved the preset to the Archive.", "archive.php")
+    notify("quotation", f"Preset archived: {row['name']}", f"{actor_name()} moved the preset to the Archive.", "archive.php",
+           target_type="archive", target_id=archive_id)
     return jsonify(ok=True)
 
 

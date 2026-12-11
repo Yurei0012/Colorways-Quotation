@@ -20,6 +20,13 @@
   const escapeHtml = (value) =>
     String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+  const PERSON_NAME_ERROR = "Use letters, spaces, commas, apostrophes, periods, and hyphens only.";
+  const PERSON_NAME_RE = /^[\p{L}\p{M} ,.'’‘\-‐‑‒–—]+$/u;
+  function isPersonName(value) {
+    const name = String(value ?? "").trim();
+    return PERSON_NAME_RE.test(name) && /\p{L}/u.test(name);
+  }
+
   const PATHS = {
     users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
     grid: '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
@@ -50,6 +57,7 @@
     clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
     bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>',
     download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>',
+    printer: '<path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 14h12v8H6z"/><path d="M18 12h.01"/>',
     send: '<path d="m22 2-11 11"/><path d="M22 2 15 22l-4-9-9-4z"/>',
     expand: '<path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/>',
     shrink: '<path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="m14 10 7-7"/><path d="m3 21 7-7"/>',
@@ -64,6 +72,17 @@
   function hydrateIcons(root = document) {
     $$("[data-icon]", root).forEach((el) => {
       el.innerHTML = icon(el.dataset.icon, Number(el.dataset.size) || 16);
+    });
+  }
+
+  function addActionTooltips(root = document) {
+    const controls = [];
+    if (root.matches && root.matches("button[aria-label], a[aria-label]")) controls.push(root);
+    controls.push(...$$("button[aria-label], a[aria-label]", root));
+    controls.forEach((control) => {
+      if (!control.hasAttribute("title") || !control.getAttribute("title").trim()) {
+        control.setAttribute("title", control.getAttribute("aria-label"));
+      }
     });
   }
 
@@ -112,6 +131,35 @@
       document.body.append(dialog);
       dialog.showModal();
       $("[data-confirm-ok]", dialog).focus();
+    });
+  }
+
+  function choiceDialog(options = {}) {
+    return new Promise((resolve) => {
+      const dialog = document.createElement("dialog");
+      dialog.className = "modal confirm-dialog confirm-dialog--choices";
+      dialog.setAttribute("aria-labelledby", "choice-dialog-title");
+      dialog.innerHTML = `
+        <div class="modal__body confirm-dialog__body">
+          <span class="confirm-dialog__icon" aria-hidden="true">${icon("shield", 22)}</span>
+          <h2 id="choice-dialog-title">${escapeHtml(options.title || "Please choose")}</h2>
+          <p class="modal__lead">${escapeHtml(options.message || "Choose an option.").replace(/\n/g, "<br>")}</p>
+        </div>
+        <div class="modal__foot">
+          <button class="button button--ghost" type="button" data-choice="cancel">${escapeHtml(options.cancelText || "Cancel")}</button>
+          <button class="button button--ghost" type="button" data-choice="no">${escapeHtml(options.noText || "No")}</button>
+          <button class="button" type="button" data-choice="yes">${escapeHtml(options.yesText || "Yes")}</button>
+        </div>`;
+      let answer = "cancel";
+      dialog.addEventListener("click", (event) => {
+        const choice = event.target.closest("[data-choice]");
+        if (choice) { answer = choice.dataset.choice; dialog.close(); }
+        else if (event.target === dialog) dialog.close();
+      });
+      dialog.addEventListener("close", () => { dialog.remove(); resolve(answer); });
+      document.body.append(dialog);
+      dialog.showModal();
+      $('[data-choice="no"]', dialog).focus();
     });
   }
 
@@ -208,7 +256,22 @@
   /* ---------- Page wiring ---------- */
 
   renderSidebar();
+  const workspaceNotification = takeNotificationTarget("workspace");
+  if (workspaceNotification) {
+    const workspace = WORKSPACES.find((item) => item.key === workspaceNotification.id);
+    const navItem = workspace && [...$("#sidebar").querySelectorAll(".nav-item")].find((item) => item.getAttribute("href") === workspace.href);
+    highlightNotification(navItem);
+  }
   hydrateIcons();
+  addActionTooltips();
+  new MutationObserver((changes) => {
+    changes.forEach((change) => {
+      if (change.type === "attributes") addActionTooltips(change.target);
+      else change.addedNodes.forEach((node) => {
+        if (node.nodeType === Node.ELEMENT_NODE) addActionTooltips(node);
+      });
+    });
+  }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-label"] });
 
   // Ask the server who this really is. If an admin changed this account's access (or removed it)
   // since the page opened, the page follows straight away.
@@ -241,6 +304,29 @@
 
   function flash(message) {
     try { sessionStorage.setItem(FLASH_KEY, message); } catch (_) { /* ignore */ }
+  }
+
+  function takeNotificationTarget(expectedTypes) {
+    const acceptedTypes = Array.isArray(expectedTypes) ? expectedTypes : [expectedTypes];
+    const url = new URL(window.location.href);
+    const type = url.searchParams.get("highlightType");
+    const id = url.searchParams.get("highlightId");
+    if (!acceptedTypes.includes(type) || !id) return null;
+
+    url.searchParams.delete("highlightType");
+    url.searchParams.delete("highlightId");
+    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+    return { type, id };
+  }
+
+  function highlightNotification(element) {
+    if (!element) return;
+    element.classList.remove("notification-highlight");
+    void element.offsetWidth;
+    element.classList.add("notification-highlight");
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    element.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "center" });
+    window.setTimeout(() => element.classList.remove("notification-highlight"), 3500);
   }
 
   try {
@@ -284,6 +370,7 @@
     const read = (menu) => {
       const ticks = {};
       $$("input[data-access]", menu).forEach((box) => { ticks[box.dataset.access] = box.checked; });
+      ticks.databaseBackup = menu.dataset.databaseBackup === "true";
       return ticks;
     };
 
@@ -303,7 +390,7 @@
       if (inline) {
         // A plain checklist (used in the Register panel) so nothing floats over the Register button.
         return `
-        <div class="access-menu access-menu--inline" data-access-menu${empty ? " data-empty" : ""}>
+        <div class="access-menu access-menu--inline" data-access-menu data-database-backup="${access && access.databaseBackup ? "true" : "false"}"${empty ? " data-empty" : ""}>
           <div class="access-inline" role="group" aria-label="Workspace access">${rows}</div>
           ${hint ? `<p class="access-menu__hint">${escapeHtml(hint)}</p>` : ""}
         </div>`;
@@ -311,7 +398,7 @@
       const buttonName = owner ? ` aria-label="Edit access for ${escapeHtml(owner)}"` : "";
       const groupName = owner ? `Workspace edit access for ${owner}` : "Workspace access";
       return `
-        <div class="access-menu" data-access-menu${empty ? " data-empty" : ""}>
+        <div class="access-menu" data-access-menu data-database-backup="${access && access.databaseBackup ? "true" : "false"}"${empty ? " data-empty" : ""}>
           <button class="access-menu__btn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="${escapeHtml(id)}"${buttonName}>
             <span>Edit Access</span>${icon("chevronDown", 14)}
           </button>
@@ -445,13 +532,20 @@
     host.innerHTML = `
       <button class="bell__btn" type="button" aria-label="Notifications" aria-haspopup="true" aria-expanded="false">${icon("bell", 18)}<span class="bell__count" hidden>0</span></button>
       <div class="bell__panel" hidden>
-        <header class="bell__head"><strong>Notifications</strong><button class="text-btn" type="button" data-read-all>Mark all read</button></header>
+        <header class="bell__head"><strong>Notifications</strong><button class="text-btn" type="button" data-read-all>Mark all as Read</button></header>
+        <div class="bell__tabs" role="group" aria-label="Notification filter">
+          <button class="bell__tab" type="button" aria-pressed="true" data-notification-filter="all">Recent</button>
+          <button class="bell__tab" type="button" aria-pressed="false" data-notification-filter="unread">Unread <span class="bell__tab-count" data-unread-count hidden>0</span></button>
+        </div>
         <ul class="bell__list" role="list"></ul>
       </div>`;
     const button = $(".bell__btn", host);
     const badge = $(".bell__count", host);
     const panel = $(".bell__panel", host);
     const list = $(".bell__list", host);
+    const unreadBadge = $("[data-unread-count]", host);
+    const tabs = $$("[data-notification-filter]", host);
+    let activeFilter = "all";
     let seenUnread = null;
 
     function ago(iso) {
@@ -464,13 +558,21 @@
     }
 
     function paint(data, announce = true) {
+      const recent = data.notifications.slice(0, 10);
+      const unreadNotifications = Array.isArray(data.unreadNotifications)
+        ? data.unreadNotifications
+        : recent.filter((notification) => !notification.read);
       badge.hidden = !data.unread;
       badge.textContent = data.unread > 99 ? "99+" : String(data.unread);
-      list.innerHTML = data.notifications.length
-        ? data.notifications.map((n) => `<li><a class="bell__item${n.read ? "" : " is-unread"}" href="${escapeHtml(n.link || "#")}"><strong>${escapeHtml(n.title)}</strong>${n.message ? `<span>${escapeHtml(n.message)}</span>` : ""}<time>${escapeHtml(ago(n.createdAt))}</time></a></li>`).join("")
-        : `<li class="bell__empty">You're all caught up.</li>`;
+      unreadBadge.hidden = !data.unread;
+      unreadBadge.textContent = data.unread > 99 ? "99+" : String(data.unread);
+      tabs.forEach((tab) => tab.setAttribute("aria-pressed", String(tab.dataset.notificationFilter === activeFilter)));
+      const visible = activeFilter === "unread" ? unreadNotifications : recent;
+      list.innerHTML = visible.length
+        ? visible.map((n) => `<li><a class="bell__item${n.read ? "" : " is-unread"}" data-notification-id="${escapeHtml(n.id)}" href="${escapeHtml(n.link || "#")}"><strong>${escapeHtml(n.title)}</strong>${n.message ? `<span>${escapeHtml(n.message)}</span>` : ""}<time>${escapeHtml(ago(n.createdAt))}</time></a></li>`).join("")
+        : `<li class="bell__empty">${activeFilter === "unread" ? "You're all caught up." : "No notifications yet."}</li>`;
       if (announce && seenUnread !== null && data.unread > seenUnread) {
-        const newest = data.notifications.find((n) => !n.read);
+        const newest = recent.find((n) => !n.read);
         if (newest) toast(newest.title);
       }
       seenUnread = data.unread;
@@ -492,17 +594,26 @@
     }
 
     button.addEventListener("click", () => setOpen(panel.hidden));
+    tabs.forEach((tab) => tab.addEventListener("click", () => {
+      activeFilter = tab.dataset.notificationFilter;
+      load(false);
+    }));
     $("[data-read-all]", host).addEventListener("click", readAll);
     list.addEventListener("click", (event) => {
-      if (event.target.closest(".bell__item")) api.post("/notifications/read", {}, { keepalive: true }).catch(() => {});
+      const item = event.target.closest(".bell__item.is-unread");
+      if (!item || !item.dataset.notificationId) return;
+      item.classList.remove("is-unread");
+      api.post("/notifications/read", { id: item.dataset.notificationId }, { keepalive: true })
+        .then(() => load(false))
+        .catch(() => load(false));
     });
     document.addEventListener("click", (event) => { if (!host.contains(event.target)) setOpen(false); });
     document.addEventListener("keydown", (event) => { if (event.key === "Escape") setOpen(false); });
 
     load();
-    setInterval(load, 20000);
+    setInterval(() => { if (!document.hidden) load(); }, 5000);
     document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
   })();
 
-  window.Colorways = Object.freeze({ $, $$, icon, hydrateIcons, escapeHtml, toast, confirm: confirmDialog, flash, fieldError, api, reportError, refreshNotifications, ACCESS, WORKSPACES, canOpen, isAdmin, accessMenu });
+  window.Colorways = Object.freeze({ $, $$, icon, hydrateIcons, escapeHtml, toast, confirm: confirmDialog, choose: choiceDialog, flash, takeNotificationTarget, highlightNotification, fieldError, api, reportError, refreshNotifications, ACCESS, WORKSPACES, canOpen, isAdmin, accessMenu, isPersonName, PERSON_NAME_ERROR });
 })();

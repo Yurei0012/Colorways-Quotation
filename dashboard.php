@@ -78,7 +78,7 @@ page_start(['title' => 'Dashboard', 'page' => 'dashboard', 'role' => 'admin', 'c
 
         <section class="dashboard-panel" aria-labelledby="dashboard-quotations-title">
           <div class="dashboard-panel__head">
-            <div><h2 id="dashboard-quotations-title">Saved Quotations</h2><p>10 most recently saved</p></div>
+            <div><h2 id="dashboard-quotations-title">Saved Quotations</h2><p>5 most recently saved</p></div>
             <a href="savedquotations.php">View all</a>
           </div>
           <div class="dashboard-table-wrap">

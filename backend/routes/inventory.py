@@ -1,11 +1,12 @@
-import re
 from decimal import Decimal, ROUND_HALF_UP
 
-from flask import Blueprint, jsonify
+from flask import Blueprint, jsonify, request
 
-from db import IntegrityError, get_db, insert_row, iso, now_str, num
+from db import (IntegrityError, allocate_item_code, get_db, insert_row, iso, next_sku as preview_sku,
+                now_str, num)
 from routes import archive
-from security import actor_name, body, current_user, fail, has_access, log, notify, require, s, to_int, to_money, valid_id
+from security import (actor_name, begin_idempotency, body, current_user, fail, has_access, log, notify, require, s,
+                      to_int, to_money, valid_id)
 
 bp = Blueprint("inventory", __name__, url_prefix="/api")
 
@@ -16,7 +17,8 @@ SELECT = ("SELECT i.*, sp.name AS supplier_name FROM inventory_items i "
 def serialize(r, full):
     item = {
         "id": str(r["id"]), "name": r["name"], "brand": r["brand"], "sku": r["sku"], "category": r["category"],
-        "stock": int(r["stock"]), "uom": r["uom"], "retailPrice": num(r["retail_price"]),
+        "stock": int(r["stock"]), "uom": r["uom"], "version": int(r["version"]),
+        "retailPrice": num(r["retail_price"]),
         "wholesalePrice": num(r["wholesale_price"]), "threshold": int(r["threshold"]), "image": r["image"] or "",
     }
     if full:  # supplier costs and markups are only for people who may open Inventory
@@ -51,7 +53,7 @@ def list_items():
 @bp.get("/inventory/next-sku")
 @require("inventory")
 def preview_next_sku():
-    return jsonify(sku=next_sku(get_db()))
+    return jsonify(sku=preview_sku(get_db(), request.args.get("category", "")))
 
 
 @bp.get("/suppliers")
@@ -88,7 +90,8 @@ def add_category():
     except IntegrityError:
         fail("A category with this name already exists.", 409)
     log("Added Inventory Category", "Inventory", f"Added the category {name}.")
-    notify("inventory", f"Category added: {name}", f"{actor_name()} added an inventory category.", "inventory.php")
+    notify("inventory", f"Category added: {name}", f"{actor_name()} added an inventory category.", "inventory.php",
+           target_type="category", target_id=category_id)
     return jsonify(category={"id": str(category_id), "name": name}), 201
 
 
@@ -104,10 +107,11 @@ def delete_category(category_id):
     if used:
         fail(f"{row['name']} is used by {used} inventory item{'s' if used != 1 else ''}.", 409)
 
-    archive.add("category", cid, row["name"], "Inventory category", row)
+    archive_id = archive.add("category", cid, row["name"], "Inventory category", row)
     db.run("DELETE FROM inventory_categories WHERE id = %s", (cid,))
     log("Deleted Inventory Category", "Inventory", f"Moved the category {row['name']} to the Archive.")
-    notify("inventory", f"Category archived: {row['name']}", f"{actor_name()} moved an inventory category to the Archive.", "archive.php")
+    notify("inventory", f"Category archived: {row['name']}", f"{actor_name()} moved an inventory category to the Archive.", "archive.php",
+           target_type="archive", target_id=archive_id)
     return jsonify(ok=True)
 
 
@@ -120,7 +124,8 @@ def add_supplier():
         fail("A supplier with this name already exists.", 409)
     new_id = db.run("INSERT INTO suppliers (name, created_at) VALUES (%s, %s)", (name, now_str()))
     log("Added Supplier", "Inventory", f"Added the supplier {name}.")
-    notify("inventory", f"Supplier added: {name}", f"{actor_name()} added a supplier.", "inventory.php")
+    notify("inventory", f"Supplier added: {name}", f"{actor_name()} added a supplier.", "inventory.php",
+           target_type="supplier", target_id=new_id)
     return jsonify(supplier={"id": str(new_id), "name": name}), 201
 
 
@@ -134,10 +139,11 @@ def delete_supplier(sid):
     used = db.one("SELECT COUNT(*) AS n FROM inventory_items WHERE supplier_id = %s", (sid,))["n"]
     if used:
         fail(f"{row['name']} still supplies {used} item{'s' if used != 1 else ''}. Move or delete those items first.", 409)
-    archive.add("supplier", sid, row["name"], "Supplier", row)
+    archive_id = archive.add("supplier", sid, row["name"], "Supplier", row)
     db.run("DELETE FROM suppliers WHERE id = %s", (sid,))
     log("Deleted Supplier", "Inventory", f"Moved the supplier {row['name']} to the Archive.")
-    notify("inventory", f"Supplier archived: {row['name']}", f"{actor_name()} moved the supplier to the Archive.", "archive.php")
+    notify("inventory", f"Supplier archived: {row['name']}", f"{actor_name()} moved the supplier to the Archive.", "archive.php",
+           target_type="archive", target_id=archive_id)
     return jsonify(ok=True)
 
 
@@ -160,27 +166,17 @@ def _price(supplier_price, markup):
     return (supplier_price * (1 + markup / Decimal(100))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
-def next_sku(db):
-    """Next automatic item code: INV-001, INV-002, ... (archived items still count, so a restore never clashes)."""
-    codes = [r["sku"] for r in db.all("SELECT sku FROM inventory_items")]
-    codes += [r["subtitle"] for r in db.all("SELECT subtitle FROM archive WHERE entity_type = %s", ("inventory",))]
-    highest = 0
-    for code in codes:
-        match = re.fullmatch(r"INV-(\d+)", str(code or "").strip(), re.IGNORECASE)
-        if match:
-            highest = max(highest, int(match.group(1)))
-    return f"INV-{highest + 1:03d}"
-
-
 def _clean(db, data, exclude_id=None):
-    sku = s(data, "sku", 60)
-    if not sku:  # item codes are automatic: new items get the next code, edits keep the one they have
-        existing = db.one("SELECT sku FROM inventory_items WHERE id = %s", (exclude_id,)) if exclude_id else None
-        sku = existing["sku"] if existing else next_sku(db)
+    category = s(data, "category", 80) or "Uncategorized"
+    existing = db.one("SELECT sku, category FROM inventory_items WHERE id = %s", (exclude_id,)) if exclude_id else None
+    if existing and existing["category"].strip().casefold() == category.strip().casefold():
+        sku = existing["sku"]
+    else:
+        sku = allocate_item_code(db, category)
     v = {
         "name": s(data, "name", 160, True, "the item name"), "brand": s(data, "brand", 120),
         "sku": sku,
-        "category": s(data, "category", 80) or "Uncategorized", "uom": s(data, "uom", 30, True, "a unit"),
+        "category": category, "uom": s(data, "uom", 30, True, "a unit"),
         "supplier": " ".join(s(data, "supplier", 120).split()),
         "supplier_link": s(data, "supplierLink", 500), "notes": s(data, "notes", 500),
         "stock": to_int(data.get("stock"), "Stock", 0), "threshold": to_int(data.get("threshold", 8), "Low stock threshold", 0),
@@ -215,8 +211,11 @@ def _vals(v):
 @bp.post("/inventory")
 @require("inventory")
 def create():
-    db = get_db()
-    v = _clean(db, body())
+    db, data = get_db(), body()
+    replay = begin_idempotency(db, data)
+    if replay:
+        return jsonify(replay["body"]), replay["status"]
+    v = _clean(db, data)
     top = db.one("SELECT MAX(sort_order) AS m FROM inventory_items")
     stamp = now_str()
     new_id = db.run(
@@ -225,31 +224,59 @@ def create():
         _vals(v) + [supplier_id(db, v["supplier"]), (top["m"] or 0) + 1, stamp, stamp])
     log("Added Item Inventory", "Inventory", f"Added {v['name']} ({v['sku']}).\nBrand: {v['brand'] or '—'} · Category: {v['category']}\n"
         f"Supplier: {v['supplier']} · Cost: ₱{v['supplier_price']}\nRetail ₱{v['retail_price']} · Wholesale ₱{v['wholesale_price']} · "
-        f"Special ₱{v['special_price']}\nStock: {v['stock']} {v['uom']}")
-    notify("inventory", f"Inventory item added: {v['name']}", f"{actor_name()} added SKU {v['sku']}.", "inventory.php")
+        f"Special ₱{v['special_price']}\nStock: {v['stock']} {v['uom']}",
+        affected_type="inventory", affected_id=new_id, updated=v)
+    notify("inventory", f"Inventory item added: {v['name']}", f"{actor_name()} added SKU {v['sku']}.", "inventory.php",
+           target_type="inventory", target_id=new_id)
     return jsonify(item=serialize(db.one(SELECT + " WHERE i.id = %s", (new_id,)), True)), 201
 
 
 @bp.put("/inventory/<item_id>")
 @require("inventory")
 def update(item_id):
-    db, iid = get_db(), valid_id(item_id)
+    db, data, iid = get_db(), body(), valid_id(item_id)
     if not db.one("SELECT id FROM inventory_items WHERE id = %s", (iid,)):
         fail("That item no longer exists.", 404)
     before = db.one(SELECT + " WHERE i.id = %s", (iid,))
-    v = _clean(db, body(), iid)
+    expected_version = data.get("version")
+    if expected_version is not None:
+        if type(expected_version) is not int or expected_version < 0:
+            fail("The item version is invalid.", 400)
+        if expected_version != int(before["version"]):
+            fail("This item changed elsewhere. Refresh it and try again.", 409)
+    v = _clean(db, data, iid)
     sets = ", ".join(f"{c} = %s" for c in COLS)
-    db.run(f"UPDATE inventory_items SET {sets}, supplier_id = %s, updated_at = %s WHERE id = %s",
-           _vals(v) + [supplier_id(db, v["supplier"]), now_str(), iid])
+    stamp = now_str()
+    params = _vals(v) + [supplier_id(db, v["supplier"]), stamp]
+    where = "id = %s"
+    if expected_version is not None:
+        where += " AND version = %s"
+        params.extend([iid, expected_version])
+    else:
+        params.append(iid)
+    changed = db.run(
+        f"UPDATE inventory_items SET {sets}, supplier_id = %s, updated_at = %s, version = version + 1 "
+        f"WHERE {where}",
+        params,
+    )
+    if changed != 1:
+        fail("This item changed elsewhere. Refresh it and try again.", 409)
     changes = [f"{label}: {old} → {new}" for label, old, new in (
-        ("Name", before["name"], v["name"]), ("SKU", before["sku"], v["sku"]), ("Stock", before["stock"], v["stock"]),
+        ("Name", before["name"], v["name"]), ("Item code", before["sku"], v["sku"]), ("Stock", before["stock"], v["stock"]),
         ("Supplier cost", f"₱{num(before['supplier_price']):.2f}", f"₱{v['supplier_price']}"),
         ("Retail", f"₱{num(before['retail_price']):.2f}", f"₱{v['retail_price']}"),
         ("Wholesale", f"₱{num(before['wholesale_price']):.2f}", f"₱{v['wholesale_price']}"),
         ("Special", f"₱{num(before['special_price']):.2f}", f"₱{v['special_price']}"),
         ("Supplier", before["supplier_name"] or "", v["supplier"])) if str(old) != str(new)]
-    log("Edited Item Inventory", "Inventory", f"Edited {v['name']} ({v['sku']}).\n" + ("\n".join(changes) or "Only minor details changed."))
-    notify("inventory", f"Inventory item updated: {v['name']}", f"{actor_name()} updated SKU {v['sku']}.", "inventory.php")
+    previous = {key: before[key] for key in ("name", "brand", "sku", "category", "stock", "uom",
+                                             "supplier_price", "retail_price", "wholesale_price", "special_price")}
+    previous["supplier"] = before["supplier_name"] or ""
+    updated = {key: v[key] for key in ("name", "brand", "sku", "category", "stock", "uom",
+                                       "supplier_price", "retail_price", "wholesale_price", "special_price", "supplier")}
+    log("Edited Item Inventory", "Inventory", f"Edited {v['name']} ({v['sku']}).\n" + ("\n".join(changes) or "Only minor details changed."),
+        affected_type="inventory", affected_id=iid, previous=previous, updated=updated)
+    notify("inventory", f"Inventory item updated: {v['name']}", f"{actor_name()} updated SKU {v['sku']}.", "inventory.php",
+           target_type="inventory", target_id=iid)
     return jsonify(item=serialize(db.one(SELECT + " WHERE i.id = %s", (iid,)), True))
 
 
@@ -272,7 +299,8 @@ def move(item_id):
     db.run("UPDATE inventory_items SET sort_order = %s WHERE id = %s", (a["sort_order"], b["id"]))
     if iid != nid:
         log("Reordered Inventory", "Inventory", f"Reordered {item_name}.")
-        notify("inventory", "Inventory order updated", f"{actor_name()} changed the position of {item_name}.", "inventory.php")
+        notify("inventory", "Inventory order updated", f"{actor_name()} changed the position of {item_name}.", "inventory.php",
+               target_type="inventory", target_id=iid)
     return jsonify(ok=True)
 
 
@@ -283,10 +311,11 @@ def delete(item_id):
     row = db.one(SELECT + " WHERE i.id = %s", (iid,))
     if not row:
         fail("That item no longer exists.", 404)
-    archive.add("inventory", iid, row["name"], row["sku"], row)
+    archive_id = archive.add("inventory", iid, row["name"], row["sku"], row)
     db.run("DELETE FROM inventory_items WHERE id = %s", (iid,))
     log("Deleted Item Inventory", "Inventory", f"Moved {row['name']} ({row['sku']}) to the Archive.")
-    notify("inventory", f"Inventory item archived: {row['name']}", f"{actor_name()} moved SKU {row['sku']} to the Archive.", "archive.php")
+    notify("inventory", f"Inventory item archived: {row['name']}", f"{actor_name()} moved SKU {row['sku']} to the Archive.", "archive.php",
+           target_type="archive", target_id=archive_id)
     return jsonify(ok=True)
 
 

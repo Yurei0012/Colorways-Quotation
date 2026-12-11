@@ -2,12 +2,12 @@ import json
 from datetime import date, datetime, time, timezone
 from decimal import Decimal
 
-from flask import Blueprint, Response, current_app, jsonify
+from flask import Blueprint, Response, current_app, jsonify, request
 
 from db import get_db, iso, now_str
 from pdfgen import TERMS as DEFAULT_TERMS, build_logs_pdf
 from security import (CATEGORY_LIST, actor_name, body, current_user, fail, log, notify, refresh_inventory_alerts,
-                      require, s, session_timeout_minutes)
+                      email_login_otp_enabled, require, s, session_timeout_minutes, valid_id)
 
 bp = Blueprint("misc", __name__, url_prefix="/api")
 FOOTER_KEY = "pdf_footer"
@@ -26,10 +26,22 @@ def logs():
     rows = get_db().all(
         "SELECT l.*, u.role AS actor_role FROM activity_logs l "
         "LEFT JOIN users u ON u.id = l.user_id ORDER BY l.logged_at DESC, l.id DESC LIMIT 3000")
+    def audit_values(value):
+        try:
+            return json.loads(value) if value else None
+        except (TypeError, ValueError):
+            return None
+
     return jsonify(categories=CATEGORY_LIST + ["Other"],
                    logs=[{"id": str(r["id"]), "employee": r["employee"], "at": iso(r["logged_at"]), "activity": r["activity"],
                           "module": r["module"], "category": r["category"], "detail": r["detail"] or "",
-                          "actorRole": r["actor_role"] or "admin"} for r in rows])
+                          "actorRole": r["actor_role"] or "admin",
+                          "affectedType": r["affected_type"] or "",
+                          "affectedId": r["affected_id"] or "",
+                          "previousValues": audit_values(r["previous_values"]),
+                          "updatedValues": audit_values(r["updated_values"]),
+                          "outcome": r["outcome"] or "success",
+                          "requestId": r["request_id"] or ""} for r in rows])
 
 
 @bp.post("/logs/pdf")
@@ -154,7 +166,8 @@ def set_footer():
     else:
         db.run("INSERT INTO app_settings (setting_key, setting_value) VALUES (%s, %s)", (FOOTER_KEY, value))
     log("Updated PDF Footer", "Administration", "Updated the footer printed on quotation PDFs.")
-    notify("settings", "Quotation PDF footer updated", f"{actor_name()} changed the PDF footer.", "settings.php")
+    notify("settings", "Quotation PDF footer updated", f"{actor_name()} changed the PDF footer.", "settings.php",
+           target_type="settings", target_id="footer")
     return jsonify(footer=footer)
 
 
@@ -192,7 +205,8 @@ def set_terms():
     else:
         db.run("INSERT INTO app_settings (setting_key, setting_value) VALUES (%s, %s)", (TERMS_KEY, value))
     log("Updated Quotation Terms", "Administration", "Updated quotation terms and conditions.")
-    notify("settings", "Quotation terms updated", f"{actor_name()} updated quotation terms and conditions.", "settings.php")
+    notify("settings", "Quotation terms updated", f"{actor_name()} updated quotation terms and conditions.", "settings.php",
+           target_type="settings", target_id="terms")
     return jsonify(terms=terms)
 
 
@@ -272,7 +286,7 @@ def _mysql_backup(db, database_name):
 
 
 @bp.get("/backup")
-@require(admin=True)
+@require("database_backup")
 def backup():
     db = get_db()
     if db.engine == "mysql":
@@ -316,8 +330,36 @@ def set_session_settings():
     show = lambda m: f"{m} minute(s)" if m else "off"
     log("Updated Session Timeout", "Administration", f"Idle sign-out changed from {show(before)} to {show(minutes)}.")
     notify("settings", "Session timeout updated", f"{actor_name()} changed idle sign-out from {show(before)} to {show(minutes)}.",
-           "settings.php")
+           "settings.php", target_type="settings", target_id="timeout")
     return jsonify(sessionTimeout=minutes)
+
+
+@bp.get("/settings/security")
+@require(admin=True)
+def get_security_settings():
+    return jsonify(emailLoginOtp=email_login_otp_enabled())
+
+
+@bp.put("/settings/security")
+@require(admin=True)
+def set_security_settings():
+    db, data = get_db(), body()
+    enabled = data.get("emailLoginOtp")
+    if not isinstance(enabled, bool):
+        fail("Choose whether email sign-in verification is enabled.")
+    before = email_login_otp_enabled()
+    value = "1" if enabled else "0"
+    if db.one("SELECT setting_key FROM app_settings WHERE setting_key = %s", ("email_login_otp",)):
+        db.run("UPDATE app_settings SET setting_value = %s WHERE setting_key = %s", (value, "email_login_otp"))
+    else:
+        db.run("INSERT INTO app_settings (setting_key, setting_value) VALUES (%s, %s)", ("email_login_otp", value))
+    if enabled != before:
+        db.run("DELETE FROM trusted_devices")
+        status = "enabled" if enabled else "disabled"
+        log("Updated Sign-in Security", "Administration", f"Email sign-in verification was {status}.")
+        notify("settings", "Sign-in security updated", f"{actor_name()} {status} email sign-in verification.", "settings.php",
+               target_type="settings", target_id="security")
+    return jsonify(emailLoginOtp=enabled)
 
 
 # ---------------------------------------------------------------- notifications (bell)
@@ -334,16 +376,35 @@ def _mine():
 def notifications():
     refresh_inventory_alerts()
     where, params = _mine()
-    rows = get_db().all(f"SELECT * FROM notifications WHERE {where} ORDER BY id DESC LIMIT 40", params)
-    unread = get_db().one(f"SELECT COUNT(*) AS n FROM notifications WHERE {where} AND read_at IS NULL", params)["n"]
-    return jsonify(unread=int(unread), notifications=[
-        {"id": str(r["id"]), "kind": r["kind"], "title": r["title"], "message": r["message"] or "", "link": r["link"],
-         "createdAt": iso(r["created_at"]), "read": r["read_at"] is not None} for r in rows])
+    db = get_db()
+    rows = db.all(f"SELECT * FROM notifications WHERE {where} ORDER BY id DESC LIMIT 10", params)
+    unread_rows = db.all(
+        f"SELECT * FROM notifications WHERE {where} AND read_at IS NULL ORDER BY id DESC", params)
+
+    def serialize(rows):
+        return [
+            {"id": str(r["id"]), "kind": r["kind"], "title": r["title"], "message": r["message"] or "", "link": r["link"],
+             "createdAt": iso(r["created_at"]), "read": r["read_at"] is not None}
+            for r in rows
+        ]
+
+    return jsonify(unread=len(unread_rows), notifications=serialize(rows),
+                   unreadNotifications=serialize(unread_rows))
 
 
 @bp.post("/notifications/read")
 @require()
 def mark_read():
     where, params = _mine()
-    get_db().run(f"UPDATE notifications SET read_at = %s WHERE {where} AND read_at IS NULL", (now_str(),) + params)
+    raw_body = request.get_data(cache=True)
+    data = body() if raw_body else {}
+    notification_id = data.get("id")
+    if notification_id is None:
+        get_db().run(f"UPDATE notifications SET read_at = %s WHERE {where} AND read_at IS NULL",
+                     (now_str(),) + params)
+    else:
+        notification_id = valid_id(notification_id)
+        get_db().run(
+            f"UPDATE notifications SET read_at = %s WHERE id = %s AND {where} AND read_at IS NULL",
+            (now_str(), notification_id) + params)
     return jsonify(ok=True)

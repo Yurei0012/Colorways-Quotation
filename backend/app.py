@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from config import Config, validate_runtime_config  # noqa: E402
 import db as database  # noqa: E402
-from security import ApiError  # noqa: E402
+from security import ApiError, complete_idempotency  # noqa: E402
 
 LOCAL_ORIGIN = re.compile(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$")
 
@@ -25,8 +25,8 @@ def create_app(overrides=None):
     database.init_db(app)
     app.teardown_appcontext(database.close_db)
 
-    from routes import archive, auth, clients, employees, inventory, misc, quotations, sales
-    for module in (auth, employees, clients, inventory, quotations, archive, misc, sales):
+    from routes import archive, auth, bulk, clients, employees, inventory, misc, promotions, quotations, sales
+    for module in (auth, employees, clients, inventory, quotations, promotions, bulk, archive, misc, sales):
         app.register_blueprint(module.bp)
 
     # ---- CORS: the pages (Apache, e.g. http://localhost/<project-folder>) call this API on another port.
@@ -43,13 +43,16 @@ def create_app(overrides=None):
         origin = request.headers.get("Origin", "")
         if origin_ok(origin):
             response.headers["Access-Control-Allow-Origin"] = origin
-            response.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type, X-Background"
+            response.headers["Access-Control-Allow-Headers"] = (
+                "Authorization, Content-Type, X-Background, X-Idempotency-Key")
             response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, PATCH, DELETE, OPTIONS"
             response.headers["Access-Control-Expose-Headers"] = "Content-Disposition"
             response.headers["Vary"] = "Origin"
         if request.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
             if "db" in database.g:   # save the request's changes only when it succeeded
+                if response.status_code < 400:
+                    complete_idempotency(database.g.db, response.status_code, response.get_json(silent=True))
                 (database.g.db.commit if response.status_code < 400 else database.g.db.rollback)()
         return response
 

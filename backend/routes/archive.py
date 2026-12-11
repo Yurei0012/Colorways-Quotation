@@ -11,11 +11,20 @@ bp = Blueprint("archive", __name__, url_prefix="/api")
 
 TYPE_LABELS = {"employee": "Employee", "client": "Client", "inventory": "Inventory item",
                "quotation": "Quotation", "preset": "Preset", "supplier": "Supplier", "category": "Category"}
+RESTORE_DESTINATIONS = {
+    "employee": ("employees.php", "employee"),
+    "client": ("clients.php", "client"),
+    "inventory": ("inventory.php", "inventory"),
+    "quotation": ("savedquotations.php", "quotation"),
+    "preset": ("quotation.php", "preset"),
+    "supplier": ("inventory.php", "supplier"),
+    "category": ("inventory.php", "category"),
+}
 
 
 def add(entity_type, entity_id, title, subtitle, payload):
     user = current_user()
-    get_db().run(
+    return get_db().run(
         "INSERT INTO archive (entity_type, entity_id, title, subtitle, payload, deleted_by_id, deleted_by, deleted_at) "
         "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
         (entity_type, entity_id, title[:255], subtitle[:255], json.dumps(payload, default=str),
@@ -56,7 +65,9 @@ def restore(entry_id):
         fail("It can't be restored because something with the same unique value (e-mail, SKU or number) already exists.", 409)
     db.run("DELETE FROM archive WHERE id = %s", (entry["id"],))
     log("Restored from Archive", "Archive", f"Restored {TYPE_LABELS.get(entry['entity_type'])} “{entry['title']}”.")
-    notify("archive", f"{TYPE_LABELS.get(entry['entity_type'])} restored", f"{actor_name()} restored “{entry['title']}”.", "archive.php")
+    link, target_type = RESTORE_DESTINATIONS[entry["entity_type"]]
+    notify("archive", f"{TYPE_LABELS.get(entry['entity_type'])} restored", f"{actor_name()} restored “{entry['title']}”.",
+           link, target_type=target_type, target_id=entry["entity_id"])
     return jsonify(ok=True)
 
 
@@ -69,7 +80,8 @@ def hard_delete(entry_id):
         fail("That entry is no longer in the archive.", 404)
     db.run("DELETE FROM archive WHERE id = %s", (entry["id"],))
     log("Permanently Deleted", "Archive", f"Permanently deleted {TYPE_LABELS.get(entry['entity_type'])} “{entry['title']}”.")
-    notify("archive", "Archive entry permanently deleted", f"{actor_name()} permanently deleted “{entry['title']}”.", "archive.php")
+    notify("archive", "Archive entry permanently deleted", f"{actor_name()} permanently deleted “{entry['title']}”.",
+           "archive.php", target_type="archive", target_id=entry["id"])
     return jsonify(ok=True)
 
 
@@ -85,5 +97,5 @@ def empty():
     log("Emptied Archive", "Archive", f"Permanently deleted {count} archived entr{'y' if count == 1 else 'ies'}.")
     if count:
         notify("archive", "Archive cleared", f"{actor_name()} permanently deleted {count} archived entr{'y' if count == 1 else 'ies'}.",
-               "archive.php")
+               "archive.php", target_type="archive", target_id="summary")
     return jsonify(ok=True, deleted=count)

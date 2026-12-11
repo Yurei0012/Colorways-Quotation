@@ -2,7 +2,9 @@
 import base64, json, os, sys, threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.dirname(__file__))
 from app import create_app
+from auth_flow import call_with_login
 
 received, mode = [], {"fail": False}
 
@@ -23,7 +25,7 @@ def check(n, ok, x=""):
     print(("PASS " if ok else "FAIL ") + n + ("" if ok else f" -> {x}")); ok or fails.append(n)
 def call(m, p, tok=None, hdr=None, **kw):
     h = {"Authorization": f"Bearer {tok}"} if tok else {}; h.update(hdr or {})
-    r = getattr(c, m)("/api" + p, headers=h, **kw); return r.status_code, (r.get_json(silent=True) or {})
+    return call_with_login(c, m, p, tok, headers=h, **kw)
 
 A = call("post", "/auth/login", json={"account": "Admin", "password": "test-only-admin-password"})[1]["token"]
 s, d = call("post", "/employees", A, json={"name": "Ana", "email": "ana@x.com", "access": {"quotation": True, "saved": True}})
@@ -91,6 +93,11 @@ call("post", "/suppliers", A, json={"name": "S1"})
 item = {"name": "Pen", "brand": "", "sku": "P1", "category": "W", "supplier": "S1", "uom": "box", "stock": 5, "threshold": 1,
         "supplierPrice": 10, "retailMarkup": 10, "wholesaleMarkup": 5, "specialMarkup": 2}
 I = call("post", "/inventory", A, json=item)[1]["item"]
+item_notice = next((n for n in call("get", "/notifications", A)[1]["notifications"]
+                    if n["title"] == "Inventory item added: Pen"), None)
+check("inventory notification links to its affected item",
+      item_notice is not None
+      and item_notice["link"] == f"inventory.php?highlightType=inventory&highlightId={I['id']}")
 check("supplier in use cannot be deleted", call("delete", "/suppliers/1", A)[0] == 409)
 C = call("post", "/clients", A, json={"name": "Z", "company": "ZCo", "address": "Somewhere"})[1]["client"]
 Q = call("post", "/quotations", A, json={"clientId": C["id"], "items": [{"itemId": I["id"], "qty": 2, "unitPrice": 0}]})[1]["quotation"]
@@ -108,11 +115,40 @@ check("admin has unread notifications", n["unread"] > 0 and any("New quotation" 
 check("client, inventory, supplier and employee changes are notified",
       all(any(expected in title for title in titles) for expected in
           ("Client added", "Inventory item added", "Supplier added", "New employee registered")))
+unread_before = n["unread"]
+item_notice_id = item_notice["id"] if item_notice else None
+single_notice = next((notification for notification in n["unreadNotifications"]
+                      if notification["id"] == item_notice_id), None)
+single_read_status = (call("post", "/notifications/read", A, json={"id": item_notice_id})[0]
+                      if single_notice else 0)
+n = call("get", "/notifications", A)[1]
+check("reading one notification leaves other unread notifications unchanged",
+      item_notice_id is not None and single_read_status == 200 and n["unread"] == unread_before - 1
+      and not any(notification["id"] == item_notice_id for notification in n["unreadNotifications"])
+      and n["unread"] > 0)
 call("put", f"/clients/{C['id']}", A,
      json={"name": "Z Updated", "company": "ZCo", "address": "Somewhere"})
 n = call("get", "/notifications", A)[1]
-check("client updates are notified", any("Client updated" in x["title"] for x in n["notifications"]))
-call("post", "/notifications/read", A); check("mark all read", call("get", "/notifications", A)[1]["unread"] == 0)
+client_notice = next((x for x in n["notifications"] if x["title"] == "Client updated: ZCo"), None)
+check("client updates are notified", client_notice is not None)
+check("client notification links to and highlights its affected client",
+      client_notice is not None
+      and client_notice["link"] == f"clients.php?highlightType=client&highlightId={C['id']}")
+for index in range(12):
+    status, _ = call("put", f"/clients/{C['id']}", A,
+                     json={"name": "Z Updated", "company": f"ZCo {index}", "address": "Somewhere"})
+    if status != 200:
+        fails.append(f"client update {index} for notification-limit test")
+n = call("get", "/notifications", A)[1]
+check("notification feed returns only the 10 most recent changes",
+      len(n["notifications"]) == 10 and n["notifications"][0]["title"] == "Client updated: ZCo 11")
+check("unread notification feed includes every unread change",
+      len(n["unreadNotifications"]) > 10
+      and n["unread"] == len(n["unreadNotifications"])
+      and all(not notification["read"] for notification in n["unreadNotifications"]))
+call("post", "/notifications/read", A)
+n = call("get", "/notifications", A)[1]
+check("mark all read", n["unread"] == 0 and n["unreadNotifications"] == [])
 
 # idle timeout
 check("default timeout visible to admin", call("get", "/settings/session", A)[1]["sessionTimeout"] == 30)

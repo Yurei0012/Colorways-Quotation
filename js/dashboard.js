@@ -12,11 +12,13 @@
 
   function renderLogs(logs) {
     const host = $("#dashboard-logs");
-    if (!logs.length) {
+    // Dashboard preview: only the five most recent entries (the list arrives most-recent-first).
+    const recent = logs.slice(0, 5);
+    if (!recent.length) {
       host.innerHTML = '<p class="dashboard-empty">No activity has been recorded yet.</p>';
       return;
     }
-    host.innerHTML = logs.map((log) => `
+    host.innerHTML = recent.map((log) => `
       <article class="dashboard-log">
         <span class="dashboard-log__marker${log.actorRole === "employee" ? " dashboard-log__marker--employee" : ""}" aria-hidden="true"></span>
         <div class="dashboard-log__body">
@@ -36,7 +38,8 @@
       host.innerHTML = '<tr><td class="dashboard-empty" colspan="4">No saved quotations yet.</td></tr>';
       return;
     }
-    host.innerHTML = quotations.map((quotation) => `
+    // Preview shows only the five most recently saved (list arrives newest-first).
+    host.innerHTML = quotations.slice(0, 5).map((quotation) => `
       <tr>
         <td><a class="dashboard-quote-link" href="savedquotations.php">${escapeHtml(`QT-${quotation.quotationNo}`)}</a><time>${escapeHtml(formatDate(quotation.savedAt))}</time></td>
         <td><span class="dashboard-quote-company">${escapeHtml(quotation.company || quotation.client)}</span><small>${escapeHtml(quotation.client)}</small></td>
@@ -121,7 +124,7 @@
       })),
       quotations: quotationsData.quotations
         .sort((a, b) => new Date(b.savedAt || b.savedDate || b.createdAt).getTime() - new Date(a.savedAt || a.savedDate || a.createdAt).getTime())
-        .slice(0, 10)
+        .slice(0, 5)
         .map((quotation) => ({ ...quotation, savedAt: quotation.savedAt || quotation.savedDate || quotation.createdAt })),
     };
   }

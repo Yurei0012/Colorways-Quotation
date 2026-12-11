@@ -5,7 +5,17 @@
 (() => {
   "use strict";
 
-  const KEY = "colorways.theme";
+  const SESSION_KEY = "colorways.session";
+  const accountKey = (() => {
+    try {
+      const session = JSON.parse(sessionStorage.getItem(SESSION_KEY) || "null");
+      const userId = session && session.user && session.user.id;
+      return userId === undefined || userId === null ? "anonymous" : encodeURIComponent(String(userId));
+    } catch (_) {
+      return "anonymous";
+    }
+  })();
+  const KEY = `colorways.theme.${accountKey}`;
   const root = document.documentElement;
 
   function read() {

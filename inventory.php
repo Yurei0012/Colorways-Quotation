@@ -56,7 +56,7 @@ page_start(['title' => 'Inventory', 'page' => 'inventory', 'access' => 'inventor
       <div class="inv-toolbar">
         <div class="inv-search">
           <i data-icon="search" data-size="16"></i>
-          <input id="inv-search" type="search" placeholder="Search item name, brand or identifier..." aria-label="Search inventory" autocomplete="off">
+          <input id="inv-search" type="search" maxlength="100" placeholder="Search item name, brand or identifier..." aria-label="Search inventory" autocomplete="off">
         </div>
         <div class="select">
           <select id="filter-category" aria-label="Filter by category">
@@ -77,8 +77,14 @@ page_start(['title' => 'Inventory', 'page' => 'inventory', 'access' => 'inventor
           </select>
           <i data-icon="chevronDown" data-size="14"></i>
         </div>
-        <button class="button button--ghost" type="button" id="manage-categories"><span data-glyph="stack"></span> Categories</button>
-        <button class="button button--ghost" type="button" id="manage-suppliers"><i data-icon="box" data-size="14"></i> Suppliers</button>
+        <button class="button button--ghost" type="button" id="manage-categories"><span data-glyph="stack"></span> Edit Categories</button>
+        <button class="button button--ghost" type="button" id="manage-suppliers"><i data-icon="box" data-size="14"></i> Edit Suppliers</button>
+      </div>
+
+      <div class="bulk-bar inv-selection-bar" id="inv-bulk-bar" role="group" aria-label="Inventory selection actions">
+        <span id="inv-selected-count" aria-live="polite">0 selected</span>
+        <button class="button button--ghost button--sm" type="button" id="inv-deselect-all" disabled>Deselect all</button>
+        <button class="button button--danger-outline button--sm" type="button" id="inv-bulk-delete" disabled>Archive selected</button>
       </div>
 
       <section class="inv-table" aria-label="Inventory list">
@@ -90,6 +96,7 @@ page_start(['title' => 'Inventory', 'page' => 'inventory', 'access' => 'inventor
           <table class="data inv-data">
             <thead>
               <tr>
+                <th scope="col" class="col-center select-col"><input id="inv-select-all" type="checkbox" aria-label="Select all filtered inventory items"></th>
                 <th scope="col">Item / Product</th>
                 <th scope="col">SKU / Item Code</th>
                 <th scope="col">Category</th>
@@ -131,7 +138,7 @@ page_start(['title' => 'Inventory', 'page' => 'inventory', 'access' => 'inventor
             <h2 id="sales-title">Sales Report</h2>
             <p>Ordered quotations only; pending, sent, and cancelled quotations are excluded.</p>
           </div>
-          <button class="button button--ghost" type="button" id="sales-export-pdf">Download PDF</button>
+          <button class="button button--ghost" type="button" id="sales-export-pdf"><i data-icon="download" data-size="14"></i> Download PDF</button>
         </div>
 
         <form class="sales-filter" id="sales-filter">

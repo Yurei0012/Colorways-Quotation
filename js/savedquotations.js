@@ -5,7 +5,8 @@
   const app = window.Colorways;
   if (!app) return;
 
-  const { $, escapeHtml, toast, api, reportError, isAdmin, confirm: askConfirm } = app;
+  const { $, icon, escapeHtml, toast, api, reportError, isAdmin, confirm: askConfirm } = app;
+  let notificationTarget = app.takeNotificationTarget("quotation");
   const canEditQuotations = () => {
     const session = window.ColorwaysAuth && window.ColorwaysAuth.session();
     return Boolean(session && (session.role === "admin" || session.access?.quotation));
@@ -34,10 +35,13 @@
 
   let quotations = [];
   let selectedId = null;
+  const selectedIds = new Set();
   let deleteTargetId = null;
   let searchTerm = "";
 
   const rows = $("#saved-quotation-rows");
+  const tableScroll = $(".saved-table-scroll");
+  const pagination = $("#saved-pagination");
   const paper = $("#quotation-paper");
   const paperWrap = paper.parentElement;
   const searchInput = $("#saved-search");
@@ -47,6 +51,8 @@
   const pdfPreviewDialog = $("#pdf-preview-dialog");
   const pdfPagesHost = $("#pdf-preview-pages");
   const ITEMS_PER_PDF_PAGE = 10;
+  const MAX_QUOTATIONS_PER_PAGE = 7;
+  let currentPage = 1;
   const PREVIEW_PAGE_WIDTH = 520;
   const PREVIEW_PAGE_HEIGHT = PREVIEW_PAGE_WIDTH * 297 / 210;
   let activePdfPage = 0;
@@ -91,21 +97,69 @@
 
   function renderRows() {
     const visible = visibleQuotations();
+    const pageCount = Math.max(1, Math.ceil(visible.length / MAX_QUOTATIONS_PER_PAGE));
+    currentPage = Math.min(currentPage, pageCount);
+    const { start, end } = pageRange(currentPage, visible.length, pageCount);
+    const pageRows = visible.slice(start, end);
+    tableScroll.classList.toggle("saved-table-scroll--filled", visible.length >= 5);
+    renderPagination(visible.length, pageCount);
+
     if (!visible.length) {
-      rows.innerHTML = `<tr><td class="saved-empty" colspan="${isAdmin ? 7 : 6}">${!loaded ? "Loading quotations…" : quotations.length ? "No quotations match your search." : "No saved quotations yet."}</td></tr>`;
+      rows.innerHTML = `<tr><td class="saved-empty" colspan="${isAdmin ? 8 : 7}">${!loaded ? "Loading quotations…" : quotations.length ? "No quotations match your search." : "No saved quotations yet."}</td></tr>`;
+      syncSelectAll(visible);
       return;
     }
 
-    rows.innerHTML = visible.map((quotation) => `
-      <tr class="saved-row${quotation.id === selectedId ? " is-selected" : ""}" data-id="${esc(quotation.id)}" tabindex="0" aria-selected="${quotation.id === selectedId}">
+    rows.innerHTML = pageRows.map((quotation) => `
+      <tr class="saved-row${selectedIds.has(String(quotation.id)) ? " is-selected" : ""}" data-id="${esc(quotation.id)}" tabindex="0" aria-selected="${selectedIds.has(String(quotation.id))}">
+        <td class="col-center select-col"><input type="checkbox" data-select-id="${esc(quotation.id)}" aria-label="Select quotation QT-${esc(quotation.quotationNo)}"${selectedIds.has(String(quotation.id)) ? " checked" : ""}></td>
         <td>${esc(quotation.quotationNo)}</td>
         <td>${esc(quotation.company)}</td>
         <td><span class="saved-stamp"><span>${dateLabel(quotation.savedDate)}</span><span>${timeLabel(quotation.savedDate)}</span></span></td>
         <td>${esc(quotation.createdBy)}</td>
         <td><span class="saved-status saved-status--${quotation.status.toLowerCase().replaceAll(" ", "-")}">${esc(quotation.status)}</span></td>
         <td class="saved-amount">${money(quotation.total)}</td>
-        ${isAdmin ? `<td><button class="saved-edit-status" type="button" data-action="status" data-id="${esc(quotation.id)}"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m10.8 2.2 3 3L5.2 13.8l-3.4.8.8-3.4z"/><path d="m9.5 3.5 3 3"/></svg> Edit Status</button></td>` : ""}
+        ${isAdmin ? `<td><button class="saved-edit-status" type="button" data-action="status" data-id="${esc(quotation.id)}">${icon("pencil", 13)} Edit Status</button></td>` : ""}
       </tr>`).join("");
+    syncSelectAll(visible);
+  }
+
+  function syncSelectAll(visible) {
+    const ids = visible.map((quotation) => String(quotation.id));
+    const selected = ids.filter((id) => selectedIds.has(id)).length;
+    const selectAll = $("#saved-select-all");
+    selectAll.checked = ids.length > 0 && selected === ids.length;
+    selectAll.indeterminate = selected > 0 && selected < ids.length;
+  }
+
+  function pageRange(page, total, pageCount) {
+    const baseSize = Math.floor(total / pageCount);
+    const extraRows = total % pageCount;
+    const start = (page - 1) * baseSize + Math.min(page - 1, extraRows);
+    return { start, end: start + baseSize + (page <= extraRows ? 1 : 0) };
+  }
+
+  function renderPagination(total, pageCount) {
+    const { start, end } = pageRange(currentPage, total, pageCount);
+    const first = total ? start + 1 : 0;
+    const last = total ? end : 0;
+    const pageNumbers = pageCount <= 3
+      ? Array.from({ length: pageCount }, (_, index) => index + 1)
+      : currentPage <= 2
+        ? [1, 2, 3]
+        : currentPage >= pageCount - 1
+          ? [pageCount - 2, pageCount - 1, pageCount]
+          : [currentPage - 1, currentPage, currentPage + 1];
+    const pageButtons = pageNumbers.map((page) =>
+      `<button class="saved-page-button${page === currentPage ? " is-current" : ""}" type="button" data-page="${page}" aria-label="Go to page ${page}"${page === currentPage ? ' aria-current="page"' : ""}>${page}</button>`);
+
+    pagination.innerHTML = `
+      <span class="saved-pagination__summary" aria-live="polite">Showing ${first}–${last} of ${total}</span>
+      <div class="saved-pagination__pages">
+        <button class="saved-page-button" type="button" data-page="${Math.max(1, currentPage - 1)}" aria-label="Previous page"${currentPage === 1 ? " disabled" : ""}>${icon("back", 14)}</button>
+        ${pageButtons.join("")}
+        <button class="saved-page-button" type="button" data-page="${Math.min(pageCount, currentPage + 1)}" aria-label="Next page"${currentPage === pageCount ? " disabled" : ""}>${icon("arrowRight", 14)}</button>
+      </div>`;
   }
 
   function renderPaper(quotation) {
@@ -119,7 +173,7 @@
       const qty = Number(item.qty ?? item.quantity) || 0;
       const price = Number(item.unitPrice ?? item.price) || 0;
       const amount = Number(item.amount) || qty * price;
-      return `<tr><td>${qty}</td><td>${esc(item.uom || "—")}</td><td>${esc(item.name || item.description || "Item")}</td><td>${esc(item.description || item.brand || "—")}</td><td>${documentMoney(price)}</td><td>${documentMoney(amount)}</td></tr>`;
+      return `<tr><td>${qty}</td><td>${esc(item.uom || "—")}</td><td>${esc(item.name || item.description || "Item")}${item.sku ? ` <small>${esc(item.sku)}</small>` : ""}</td><td>${esc(item.description || item.brand || "—")}</td><td>${documentMoney(price)}</td><td>${documentMoney(amount)}</td></tr>`;
     }).join("");
 
     paper.innerHTML = `
@@ -129,6 +183,7 @@
         <div class="saved-document-subject"><strong>SUBJECT: QUOTATION FOR REQUESTED ITEMS</strong><span>Date: ${esc(quotation.date)}<br>No.: QT-${esc(quotation.quotationNo)}</span></div>
         <table class="saved-document-table"><thead><tr><th>QTY</th><th>UOM</th><th>ITEM</th><th>DESCRIPTION</th><th>UNIT PRICE</th><th>TOTAL PRICE</th></tr></thead><tbody>${itemRows}</tbody></table>
         <p class="saved-document-nothing">**** NOTHING FOLLOWS ****</p>
+        ${Number(quotation.discountTotal) > 0 ? `<div class="saved-document-total"><strong>SUBTOTAL:</strong><strong>${documentMoney(quotation.subtotal)}</strong></div><div class="saved-document-total"><strong>DISCOUNT:</strong><strong>${documentMoney(quotation.discountTotal)}</strong></div>${Array.isArray(quotation.promotions) && quotation.promotions.length ? `<p>${quotation.promotions.map((promotion) => esc(promotion.name)).join(", ")}</p>` : ""}` : ""}
         <div class="saved-document-total"><strong>TOTAL QUOTED PRICE:</strong><strong>${documentMoney(quotation.total)}</strong></div>
         <div class="saved-document-terms"><strong>TERMS AND CONDITIONS:</strong>${terms.map((term) => `<p>${esc(term)}</p>`).join("")}</div>
         <div class="saved-document-signature"><strong>RYUJI S. FLORENDO</strong><span>COLORWAYS OFFICE AND SCHOOL SUPPLIES</span></div>
@@ -180,7 +235,7 @@
       const quantity = Number(item.qty ?? item.quantity) || 0;
       const unitPrice = Number(item.unitPrice ?? item.price) || 0;
       const amount = Number(item.amount) || quantity * unitPrice;
-      return `<tr><td>${quantity}</td><td>${esc(item.uom || "—")}</td><td>${esc(item.name || item.description || "Item")}</td><td>${esc(item.description || item.brand || "—")}</td><td>${documentMoney(unitPrice)}</td><td>${documentMoney(amount)}</td></tr>`;
+      return `<tr><td>${quantity}</td><td>${esc(item.uom || "—")}</td><td>${esc(item.name || item.description || "Item")}${item.sku ? ` <small>${esc(item.sku)}</small>` : ""}</td><td>${esc(item.description || item.brand || "—")}</td><td>${documentMoney(unitPrice)}</td><td>${documentMoney(amount)}</td></tr>`;
     }).join("");
     const emptyRow = `<tr><td class="pdf-empty-items" colspan="6">No line items are attached to this quotation.</td></tr>`;
 
@@ -231,8 +286,10 @@
   function renderSelection() {
     const quotation = selectedQuotation();
     const count = $("#saved-selection-count");
-    count.textContent = quotation ? "1 quotation selected" : "0 quotations selected";
-    $("#delete-selected").disabled = !quotation;
+    count.textContent = `${selectedIds.size} quotation${selectedIds.size === 1 ? "" : "s"} selected`;
+    $("#delete-selected").disabled = selectedIds.size === 0;
+    $("#apply-bulk-status").disabled = selectedIds.size === 0;
+    $("#saved-deselect-all").hidden = selectedIds.size === 0;
     $("#delete-current").disabled = !quotation;
     $("#print-preview").disabled = !quotation;
     $("#edit-current").disabled = !quotation || !canEditQuotations();
@@ -434,15 +491,41 @@
   $("#saved-search-form").addEventListener("submit", (event) => {
     event.preventDefault();
     searchTerm = searchInput.value;
+    currentPage = 1;
     renderRows();
   });
   searchInput.addEventListener("input", () => {
     searchTerm = searchInput.value;
+    currentPage = 1;
     renderRows();
   });
-  sortSelect.addEventListener("change", renderRows);
+  sortSelect.addEventListener("change", () => {
+    currentPage = 1;
+    renderRows();
+  });
+  pagination.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-page]");
+    if (!button || button.disabled) return;
+    currentPage = Number(button.dataset.page);
+    renderRows();
+    const currentButton = pagination.querySelector('[aria-current="page"]');
+    if (currentButton) currentButton.focus();
+  });
 
   rows.addEventListener("click", (event) => {
+    const checkbox = event.target.closest("[data-select-id]");
+    if (checkbox) {
+      event.stopPropagation();
+      const id = String(checkbox.dataset.selectId);
+      if (checkbox.checked) selectedIds.add(id);
+      else selectedIds.delete(id);
+      const row = checkbox.closest("tr[data-id]");
+      row.classList.toggle("is-selected", checkbox.checked);
+      row.setAttribute("aria-selected", String(checkbox.checked));
+      syncSelectAll(visibleQuotations());
+      renderSelection();
+      return;
+    }
     const statusButton = event.target.closest('[data-action="status"]');
     if (statusButton) {
       openStatus(statusButton.dataset.id);
@@ -450,16 +533,35 @@
     }
     const row = event.target.closest("tr[data-id]");
     if (row) {
-      selectedId = row.dataset.id;
+      const id = row.dataset.id;
+      selectedId = id;
+      if (selectedIds.has(id)) selectedIds.delete(id);
+      else selectedIds.add(id);
       render();
     }
+  });
+  $("#saved-select-all").addEventListener("change", (event) => {
+    visibleQuotations().forEach((quotation) => {
+      const id = String(quotation.id);
+      if (event.target.checked) selectedIds.add(id);
+      else selectedIds.delete(id);
+    });
+    render();
   });
   rows.addEventListener("keydown", (event) => {
     if ((event.key === "Enter" || event.key === " ") && event.target.matches("tr[data-id]")) {
       event.preventDefault();
-      selectedId = event.target.dataset.id;
+      const id = event.target.dataset.id;
+      selectedId = id;
+      if (selectedIds.has(id)) selectedIds.delete(id);
+      else selectedIds.add(id);
       render();
     }
+  });
+
+  $("#saved-deselect-all").addEventListener("click", () => {
+    selectedIds.clear();
+    render();
   });
 
   $("#status-form").addEventListener("submit", async (event) => {
@@ -493,9 +595,58 @@
     toast("Quotation status updated.");
   });
 
-  $("#delete-selected").addEventListener("click", () => selectedId && askDelete(selectedId));
+  $("#delete-selected").addEventListener("click", async () => {
+    const ids = [...selectedIds];
+    if (!ids.length) return;
+    const confirmed = await askConfirm({
+      title: "Archive selected quotations?",
+      message: `Archive ${ids.length} selected ${ids.length === 1 ? "quotation" : "quotations"}?`,
+      confirmText: "Archive",
+      danger: true,
+    });
+    if (!confirmed) return;
+    try {
+      await api.post("/bulk", { operation: "quotation_delete", ids });
+    } catch (error) {
+      reportError(error);
+      return;
+    }
+    selectedIds.clear();
+    quotations = quotations.filter((quotation) => !ids.includes(String(quotation.id)));
+    if (selectedId && !quotations.some((quotation) => quotation.id === selectedId)) selectedId = quotations[0]?.id || null;
+    render();
+    toast(`${ids.length} ${ids.length === 1 ? "quotation" : "quotations"} moved to the Archive.`);
+  });
+
+  $("#apply-bulk-status").addEventListener("click", async () => {
+    const ids = [...selectedIds];
+    if (!ids.length) return;
+    const status = $("#saved-bulk-status").value;
+    const confirmed = await askConfirm({
+      title: "Change selected quotation statuses?",
+      message: `Change ${ids.length} selected ${ids.length === 1 ? "quotation" : "quotations"} to ${status}?`,
+      confirmText: "Apply",
+    });
+    if (!confirmed) return;
+    try {
+      await api.post("/bulk", { operation: "quotation_status", ids, status, confirmed: true });
+    } catch (error) {
+      reportError(error);
+      return;
+    }
+    selectedIds.clear();
+    const data = await api.get("/quotations");
+    quotations = data.quotations.map(normaliseQuotation).filter(Boolean);
+    selectedId = visibleQuotations()[0]?.id || null;
+    render();
+    toast(`${ids.length} quotation ${ids.length === 1 ? "status" : "statuses"} updated.`);
+  });
   $("#delete-current").addEventListener("click", () => selectedId && askDelete(selectedId));
   $("#edit-current").addEventListener("click", () => {
+    if (selectedIds.size > 1) {
+      toast("Select only one quotation to edit.");
+      return;
+    }
     const quotation = selectedQuotation();
     if (!quotation) return;
     try {
@@ -527,7 +678,28 @@
       footer = f.footer;
       terms = Array.isArray(t.terms) && t.terms.length ? t.terms : DEFAULT_TERMS;
       selectedId = visibleQuotations()[0]?.id || null;
+      if (notificationTarget) {
+        const visible = visibleQuotations();
+        const index = visible.findIndex((quotation) => quotation.id === notificationTarget.id);
+        const pageCount = Math.max(1, Math.ceil(visible.length / MAX_QUOTATIONS_PER_PAGE));
+        for (let page = 1; index >= 0 && page <= pageCount; page += 1) {
+          const { start, end } = pageRange(page, visible.length, pageCount);
+          if (index >= start && index < end) {
+            currentPage = page;
+            break;
+          }
+        }
+      }
     })
     .catch((error) => reportError(error))
-    .finally(() => { loaded = true; render(); });
+    .finally(() => {
+      loaded = true;
+      render();
+      const target = notificationTarget;
+      notificationTarget = null;
+      if (target) {
+        const row = [...rows.querySelectorAll("tr[data-id]")].find((item) => item.dataset.id === target.id);
+        app.highlightNotification(row);
+      }
+    });
 })();

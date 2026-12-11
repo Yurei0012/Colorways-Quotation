@@ -4,13 +4,24 @@
 
   const app = window.Colorways;
   if (!app) return; // app.js bailed out because nobody is signed in
-  const { $, $$, api, reportError, toast, fieldError, isAdmin, confirm: askConfirm } = app;
+  const { $, $$, api, reportError, toast, fieldError, isPersonName, PERSON_NAME_ERROR, isAdmin, confirm: askConfirm } = app;
   const auth = window.ColorwaysAuth;
   const theme = window.ColorwaysTheme;
+  const notificationTarget = app.takeNotificationTarget("settings");
 
   // Administrative settings are hidden here, and the server enforces these permissions too.
   if (!isAdmin) {
     $$("[data-admin-only]").forEach((el) => el.remove());
+  }
+  if (notificationTarget) {
+    const headingId = {
+      footer: "#footer-title-row",
+      terms: "#terms-title-row",
+      timeout: "#timeout-title",
+      security: "#login-security-title",
+    }[notificationTarget.id];
+    const section = headingId && $(headingId).closest(".setting");
+    app.highlightNotification(section);
   }
 
   /* ---------- Configuration ---------- */
@@ -71,6 +82,7 @@
     const email = emailInput.value.trim();
 
     if (!name) fieldError(nameInput, "Enter your name.");
+    else if (!isPersonName(name)) fieldError(nameInput, PERSON_NAME_ERROR);
     if (!EMAIL_RE.test(email)) {
       fieldError(emailInput, "Enter a valid email address.");
     }
@@ -270,6 +282,9 @@
   let lastBackupName = "";
 
   const backupButton = $("#download-backup");
+  if (backupButton && !isAdmin && !auth.session()?.access.databaseBackup) {
+    backupButton.closest(".setting").hidden = true;
+  }
   if (backupButton) backupButton.addEventListener("click", async () => {
     if (!await askConfirm({
       title: "Create a database backup?",
@@ -481,6 +496,35 @@
     });
   }
   if (isAdmin) initTimeout();
+
+  /* ---------- Email sign-in verification (administrator only) ---------- */
+
+  function initLoginSecurity() {
+    const toggle = $("#login-security-toggle");
+    if (!toggle) return;
+    let saving = false;
+    api.get("/settings/security").then((data) => {
+      toggle.setAttribute("aria-checked", String(Boolean(data.emailLoginOtp)));
+    }).catch(reportError);
+
+    toggle.addEventListener("click", async () => {
+      if (!requireAdmin() || saving) return;
+      const enabled = toggle.getAttribute("aria-checked") !== "true";
+      saving = true;
+      toggle.disabled = true;
+      try {
+        const saved = await api.put("/settings/security", { emailLoginOtp: enabled });
+        toggle.setAttribute("aria-checked", String(saved.emailLoginOtp));
+        toast(saved.emailLoginOtp ? "Email sign-in verification enabled." : "Email sign-in verification disabled.");
+      } catch (error) {
+        reportError(error);
+      } finally {
+        saving = false;
+        toggle.disabled = false;
+      }
+    });
+  }
+  if (isAdmin) initLoginSecurity();
 
   /* ---------- Dark mode ---------- */
 

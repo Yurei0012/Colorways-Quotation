@@ -3,8 +3,10 @@ import os
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.dirname(__file__))
 
 from app import create_app
+from auth_flow import call_with_login
 
 app = create_app({
     "DB_ENGINE": "sqlite",
@@ -25,9 +27,7 @@ def check(name, condition, detail=""):
 
 
 def call(method, path, token=None, **kwargs):
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
-    response = getattr(client, method)("/api" + path, headers=headers, **kwargs)
-    return response.status_code, response.get_json(silent=True) or {}
+    return call_with_login(client, method, path, token, **kwargs)
 
 
 admin_login = call("post", "/auth/login", json={
@@ -76,6 +76,11 @@ def count_title(token, prefix):
 check("threshold crossing alerts administrators", count_title(admin, "Low stock: QA Threshold Item") == 1)
 check("threshold crossing alerts inventory employees",
       count_title(inventory_employee, "Low stock: QA Threshold Item") == 1)
+alert = next((notification for notification in titles(admin)
+              if notification["title"] == "Low stock: QA Threshold Item"), None)
+check("stock alerts link to their affected inventory item",
+      alert is not None
+      and alert["link"] == f"inventory.php?highlightType=inventory&highlightId={item_id}")
 check("employees without Inventory access do not receive stock alerts",
       count_title(other_employee, "Low stock: QA Threshold Item") == 0)
 check("repeated bell refresh does not duplicate low-stock alerts",

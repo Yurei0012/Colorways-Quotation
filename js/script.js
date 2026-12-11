@@ -11,9 +11,9 @@
 
   const api = {
     // Real sign-in against the Flask server (MySQL accounts).
-    async signIn({ account, password }) {
+    async signIn({ account, password, trustedDevice }) {
       try {
-        return await window.ColorwaysAuth.signIn(account, password);
+        return await window.ColorwaysAuth.signIn(account, password, trustedDevice);
       } catch (error) {
         if (error.restricted) {
           const restricted = new Error(window.ColorwaysAuth.RESTRICTED_MESSAGE);
@@ -23,6 +23,7 @@
         throw error;
       }
     },
+    verifySignIn: (account, code, rememberDevice) => window.ColorwaysAuth.verifySignIn(account, code, rememberDevice),
     sendCode: (email) => http.post("/auth/forgot/send-code", { email }, { anonymous: true }),
     resetPassword: ({ email, code, password }) => http.post("/auth/forgot/reset", { email, code, password }, { anonymous: true }),
   };
@@ -136,8 +137,36 @@
     const remember = $("#remember");
     const message = $("#form-message");
     const submit = $("#sign-in");
+    const codeDialog = $("#login-code-dialog");
+    const codeForm = $("#login-code-form");
+    const codeInput = $("#login-code");
+    const codeSent = $("#login-code-sent");
+    const codeError = $("#login-code-error");
+    const codeFormError = $("#login-code-form-error");
+    const codeSubmit = $("#login-code-submit");
+    const codeResend = $("#login-code-resend");
+    const trustDevice = $("#trust-device");
     const STORAGE_KEY = "colorways.account";
+    const TRUSTED_DEVICE_KEY = "colorways.trusted-devices";
+    const LEGACY_TRUSTED_DEVICE_KEY = "colorways.trusted-device";
     let loginLockTimer = null;
+    let pendingAccount = "";
+    let resendTimer = null;
+    let finishingLogin = false;
+
+    function cleanAccount(value) {
+      return value.replace(/[^a-zA-Z0-9@.]/g, "");
+    }
+
+    account.addEventListener("input", () => {
+      const cursor = account.selectionStart;
+      const cleaned = cleanAccount(account.value);
+      if (cleaned !== account.value) {
+        const cleanedCursor = cleanAccount(account.value.slice(0, cursor));
+        account.value = cleaned;
+        account.setSelectionRange(cleanedCursor.length, cleanedCursor.length);
+      }
+    });
 
     function formatCountdown(seconds) {
       const safeSeconds = Math.max(0, Number(seconds) || 0);
@@ -166,10 +195,135 @@
       }, 1000);
     }
 
+    function trustedDeviceAccountKey(value) {
+      return String(value || "").trim().toLowerCase();
+    }
+
+    function readTrustedDevices() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(TRUSTED_DEVICE_KEY) || "{}");
+        return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+      } catch (_) {
+        return {};
+      }
+    }
+
+    function saveTrustedDevices(devices) {
+      try {
+        localStorage.setItem(TRUSTED_DEVICE_KEY, JSON.stringify(devices));
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function migrateLegacyTrustedDevice() {
+      try {
+        const legacyToken = localStorage.getItem(LEGACY_TRUSTED_DEVICE_KEY);
+        const rememberedAccount = trustedDeviceAccountKey(localStorage.getItem(STORAGE_KEY));
+        if (legacyToken && rememberedAccount) {
+          const devices = readTrustedDevices();
+          if (!devices[rememberedAccount]) devices[rememberedAccount] = legacyToken;
+          if (!saveTrustedDevices(devices)) return;
+        }
+        localStorage.removeItem(LEGACY_TRUSTED_DEVICE_KEY);
+      } catch (_) { /* trust is optional */ }
+    }
+
+    function savedTrustedDevice(accountValue) {
+      const key = trustedDeviceAccountKey(accountValue);
+      const token = key && readTrustedDevices()[key];
+      return typeof token === "string" ? token : "";
+    }
+
+    function rememberTrustedDevice(accountValues, token) {
+      if (!token) return;
+      const devices = readTrustedDevices();
+      accountValues
+        .map(trustedDeviceAccountKey)
+        .filter((key, index, keys) => key && keys.indexOf(key) === index)
+        .forEach((key) => { devices[key] = token; });
+      saveTrustedDevices(devices);
+    }
+
+    function removeTrustedDevice(accountValue) {
+      const key = trustedDeviceAccountKey(accountValue);
+      if (!key) return;
+      const devices = readTrustedDevices();
+      const rejectedToken = devices[key];
+      if (!rejectedToken) return;
+      Object.keys(devices).forEach((deviceKey) => {
+        if (deviceKey === key || devices[deviceKey] === rejectedToken) delete devices[deviceKey];
+      });
+      saveTrustedDevices(devices);
+    }
+
+    function startCodeResendCountdown(seconds) {
+      if (resendTimer) window.clearInterval(resendTimer);
+      let remaining = Math.max(0, Number(seconds) || 0);
+      const update = () => {
+        codeResend.disabled = remaining > 0;
+        codeResend.textContent = remaining > 0 ? `Resend code (${remaining}s)` : "Resend code";
+        if (remaining > 0) remaining -= 1;
+        else {
+          window.clearInterval(resendTimer);
+          resendTimer = null;
+        }
+      };
+      update();
+      if (remaining > 0) resendTimer = window.setInterval(update, 1000);
+    }
+
+    function openCodeDialog(challenge) {
+      pendingAccount = account.value.trim();
+      codeInput.value = "";
+      codeInput.removeAttribute("aria-invalid");
+      $("#login-code-error").hidden = true;
+      codeFormError.hidden = true;
+      trustDevice.checked = false;
+      codeSent.textContent = `We sent a code to ${challenge.sentTo}. It expires in 10 minutes.`;
+      removeTrustedDevice(pendingAccount);
+      codeDialog.showModal();
+      codeInput.focus();
+      startCodeResendCountdown(challenge.resendAfter);
+    }
+
+    migrateLegacyTrustedDevice();
+
+    function finishRedirect(user) {
+      showMessage(message, "Signed in. Redirecting…", "success");
+      window.location.href = window.ColorwaysAuth.homeFor(user);
+    }
+
+    async function requestAnotherCode() {
+      codeFormError.hidden = true;
+      codeResend.disabled = true;
+      try {
+        const result = await api.signIn({
+          account: pendingAccount,
+          password: password.value,
+          trustedDevice: savedTrustedDevice(pendingAccount),
+        });
+        if (result.codeRequired) {
+          codeSent.textContent = `A new code was sent to ${result.sentTo}. It expires in 10 minutes.`;
+          startCodeResendCountdown(result.resendAfter);
+        } else {
+          finishingLogin = true;
+          codeDialog.close();
+          finishRedirect(result.user);
+        }
+      } catch (error) {
+        codeFormError.textContent = error.message || "Couldn't send another code. Please try again.";
+        codeFormError.hidden = false;
+        if (error.data && error.data.retryAfter) startCodeResendCountdown(error.data.retryAfter);
+        else codeResend.disabled = false;
+      }
+    }
+
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
-        account.value = saved;
+        account.value = cleanAccount(saved);
         remember.checked = true;
       }
     } catch (_) { /* storage unavailable — ignore */ }
@@ -191,10 +345,16 @@
       let redirecting = false;
       setBusy(submit, true, "Signing in…");
       try {
-        await api.signIn({ account: account.value.trim(), password: password.value });
-        showMessage(message, "Signed in. Redirecting…", "success");
-        redirecting = true;
-        window.location.href = window.ColorwaysAuth.homeFor(window.ColorwaysAuth.session());
+        const result = await api.signIn({
+          account: account.value.trim(),
+          password: password.value,
+          trustedDevice: savedTrustedDevice(account.value),
+        });
+        if (result.codeRequired) openCodeDialog(result);
+        else {
+          redirecting = true;
+          finishRedirect(result.user);
+        }
       } catch (error) {
         showMessage(message, error.message || "Unable to sign in. Please try again.", "error");
         if (error.status === 429 && error.data && error.data.retryAfter) {
@@ -212,6 +372,77 @@
           else submit.disabled = true;
         }
       }
+    });
+
+    codeForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      codeError.hidden = true;
+      codeFormError.hidden = true;
+      const code = codeInput.value.trim();
+      if (!/^\d{6}$/.test(code)) {
+        codeInput.setAttribute("aria-invalid", "true");
+        codeError.textContent = "Enter the 6-digit code from your email.";
+        codeError.hidden = false;
+        codeInput.focus();
+        return;
+      }
+
+      codeSubmit.disabled = true;
+      codeSubmit.textContent = "Verifying…";
+      try {
+        const result = await api.verifySignIn(pendingAccount, code, trustDevice.checked);
+        if (result.trustedDeviceToken) {
+          rememberTrustedDevice(
+            [pendingAccount, result.user.account, result.user.email],
+            result.trustedDeviceToken,
+          );
+        }
+        finishingLogin = true;
+        codeDialog.close();
+        finishRedirect(result.user);
+      } catch (error) {
+        if (error.restricted) {
+          codeDialog.close();
+          showRestrictedPopup(() => account.focus());
+        } else {
+          codeFormError.textContent = error.message || "That code could not be verified.";
+          codeFormError.hidden = false;
+          codeInput.focus();
+        }
+      } finally {
+        codeSubmit.disabled = false;
+        codeSubmit.textContent = "Verify & Sign In";
+      }
+    });
+
+    codeInput.addEventListener("input", () => {
+      const cursor = codeInput.selectionStart;
+      const value = codeInput.value;
+      const cleaned = value.replace(/\D/g, "").slice(0, 6);
+      if (cleaned !== value) {
+        const cleanedCursor = value.slice(0, cursor).replace(/\D/g, "").slice(0, 6).length;
+        codeInput.value = cleaned;
+        codeInput.setSelectionRange(cleanedCursor, cleanedCursor);
+      }
+      codeInput.removeAttribute("aria-invalid");
+      codeError.hidden = true;
+      codeFormError.hidden = true;
+    });
+    codeResend.addEventListener("click", requestAnotherCode);
+    $("#login-code-cancel").addEventListener("click", () => codeDialog.close());
+    codeDialog.addEventListener("click", (event) => {
+      if (event.target === codeDialog) codeDialog.close();
+    });
+    codeDialog.addEventListener("close", () => {
+      if (resendTimer) window.clearInterval(resendTimer);
+      resendTimer = null;
+      if (!finishingLogin) {
+        pendingAccount = "";
+        password.value = "";
+        codeInput.value = "";
+        account.focus();
+      }
+      finishingLogin = false;
     });
 
     // Sent back here because an admin removed this employee's last access while they were signed in.

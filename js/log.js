@@ -81,16 +81,11 @@
       <tr data-id="${escapeHtml(entry.id)}">
         <td class="cell-name">${escapeHtml(entry.employee)}</td>
         <td><span class="stamp"><span>${date}</span><span>${time}</span></span></td>
-        <td>
-          <span class="activity">
-            ${activity}
-            <button class="icon-btn" type="button" data-action="details" aria-label="View details for ${activity}">${icon("eye", 15)}</button>
-          </span>
-        </td>
+        <td>${activity}</td>
         <td><span class="badge badge--type">${escapeHtml(entry.category || "Other")}</span></td>
         <td>${escapeHtml(entry.module)}</td>
-        <td class="col-center"><button class="text-btn text-btn--link" type="button" data-action="details">View details</button></td>
-        <td class="col-center"><button class="text-btn text-btn--link" type="button" data-action="export">Export PDF</button></td>
+        <td class="col-center"><button class="icon-action" type="button" data-action="details" aria-label="View details for ${activity}">${icon("eye", 16)}</button></td>
+        <td class="col-center"><button class="icon-action" type="button" data-action="export" aria-label="Export PDF for ${activity}">${icon("download", 16)}</button></td>
       </tr>`;
   }
 
